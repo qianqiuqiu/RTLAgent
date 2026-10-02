@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import shutil
 import sys
 import time
@@ -133,13 +134,39 @@ def _failed_task_ids(run_name: str) -> list[str]:
     return sorted({r["task_id"] for r in rows if not r.get("functional_pass")})
 
 
-def cmd_eval(args) -> int:
-    ids = args.tasks
+def _passed_task_ids(run_name: str) -> list[str]:
+    """之前运行里所有样本都通过的题目（用来检查 agent 会不会把对的改错）。"""
+    path = RUNS_DIR / run_name / "results.jsonl"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found")
+    rows = [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()]
+    return sorted({r["task_id"] for r in rows} - set(_failed_task_ids(run_name)))
+
+
+def _select_ids(args) -> list[str] | None:
+    """--tasks / --failed-from / --passed-from 组合选题；--n-failed/--n-passed 按 --seed 随机抽样（不取前 N 个，
+    前 N 个偏向编号小、通常更简单的题）。--exclude 的前缀先剔除（例如调参用过的题）。"""
+    if not (args.failed_from or args.passed_from):
+        return args.tasks
+
+    def pick(ids: list[str], k: int | None, tag: str) -> list[str]:
+        ids = [i for i in ids if not any(i.startswith(x) for x in args.exclude or [])]
+        chosen = sorted(random.Random(f"{args.seed}:{tag}").sample(ids, k)) if k is not None and k < len(ids) else ids
+        print(f"{len(chosen)}/{len(ids)} {tag} tasks: {' '.join(chosen)}")
+        return chosen
+
+    ids: list[str] = []
     if args.failed_from:
-        ids = _failed_task_ids(args.failed_from)
-        print(f"{len(ids)} failed tasks from runs/{args.failed_from}")
-        if not ids:
-            return 0
+        ids += pick(_failed_task_ids(args.failed_from), args.n_failed, f"failed in {args.failed_from}")
+    if args.passed_from:
+        ids += pick(_passed_task_ids(args.passed_from), args.n_passed, f"passed in {args.passed_from}")
+    return ids
+
+
+def cmd_eval(args) -> int:
+    ids = _select_ids(args)
+    if ids is not None and not ids:
+        return 0
     tasks = load_tasks(ids=ids, limit=args.limit)
     name = args.name or f"{args.mode}_{time.strftime('%Y%m%d_%H%M%S')}"
     out = RUNS_DIR / name
@@ -202,6 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--tasks", nargs="*", help="task ids or prefixes")
     sp.add_argument("--limit", type=int)
     sp.add_argument("--failed-from", metavar="RUN", help="only tasks that failed in runs/RUN")
+    sp.add_argument("--passed-from", metavar="RUN", help="tasks that passed in runs/RUN (regression check)")
+    sp.add_argument("--n-failed", type=int, help="randomly sample this many of the --failed-from tasks")
+    sp.add_argument("--n-passed", type=int, help="randomly sample this many of the --passed-from tasks")
+    sp.add_argument("--seed", type=int, default=0, help="seed for --n-failed/--n-passed sampling")
+    sp.add_argument("--exclude", nargs="*", metavar="PREFIX", help="drop these task ids/prefixes before sampling")
     sp.add_argument("--resume", action="store_true", help="re-run only samples that hit API errors in runs/NAME")
     sp.add_argument("-n", type=int, default=1, help="samples per task (for pass@k)")
     sp.add_argument("-j", type=int, default=4, help="parallel workers")

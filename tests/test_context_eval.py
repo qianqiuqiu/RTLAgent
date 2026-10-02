@@ -1,3 +1,4 @@
+import json
 from rtlagent.context import ContextConfig, ContextManager, compress_log, truncate_middle
 from rtlagent.evaluate import extract_code, pass_at_k, summarize
 
@@ -220,3 +221,23 @@ def test_superseded_writes_are_folded_in_view_only():
     assert args[2]["content"].endswith("v2")            # 最新版保留
     assert json.loads(msgs[1]["tool_calls"][0]["function"]["arguments"])["content"].endswith("v1")  # 原始历史不变
     assert cm.stats.folded_writes == 1 and cm.stats.saved_chars > 500
+
+
+def test_eval_task_sampling_is_seeded_and_excludes(tmp_path, monkeypatch):
+    import argparse
+
+    from rtlagent import cli
+
+    run = tmp_path / "base"
+    run.mkdir()
+    rows = [{"task_id": f"Prob{i:03d}_x", "sample": 0, "functional_pass": i % 3 == 0} for i in range(1, 31)]
+    (run / "results.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    monkeypatch.setattr(cli, "RUNS_DIR", tmp_path)
+    ns = dict(tasks=None, failed_from="base", passed_from="base", n_failed=4, n_passed=2, seed=1, exclude=["Prob001", "Prob002"])
+    a = cli._select_ids(argparse.Namespace(**ns))
+    assert a == cli._select_ids(argparse.Namespace(**ns))  # 同一个 seed 结果相同
+    failed, passed = a[:4], a[4:]
+    assert len(failed) == 4 and len(passed) == 2
+    assert all(int(t[4:7]) % 3 for t in failed) and all(int(t[4:7]) % 3 == 0 for t in passed)
+    assert not {"Prob001_x", "Prob002_x"} & set(a)
+    assert a != cli._select_ids(argparse.Namespace(**{**ns, "seed": 2}))
