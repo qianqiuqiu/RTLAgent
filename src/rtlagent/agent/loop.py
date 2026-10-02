@@ -23,7 +23,7 @@ class AgentConfig:
     auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交（评测口径需在报告里说明）
     prefer_verified_on_exhaust: bool = True  # 自动提交时，最新版本没通过自测就交最后一次通过的快照
     budget_warning_turns: int = 5         # 剩余这么多轮时提醒 agent 收尾（0 关闭）
-    prompt_variant: str = "v4"            # v2 旧版；v3 测试先行 + 改期望值须引用规格；v4 再加激励/时序规范（devlog #13）
+    prompt_variant: str = "v5"            # v2 旧版；v3 测试先行；v4 激励/时序规范；v5 规格示例作字面期望值（devlog #13-15）
     tb_independence_check: bool = True    # testbench 读 DUT 内部信号时，自测通过不算数（devlog #13）
 
 
