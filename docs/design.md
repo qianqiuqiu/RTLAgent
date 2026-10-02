@@ -100,7 +100,9 @@ for turn in 1..max_turns:
     没有 tool call → 提醒一次，超过次数就停止
     逐个执行 tool call → 追加 tool 消息（每个 call 都要有对应结果，submit 之后的 call 回填 skipped）
     submit → 结束
-轮数耗尽 → 自动提交 TopModule.sv（stop_reason=auto_submitted，评测时单独统计）
+剩余 5 轮 → 提醒收尾
+轮数耗尽 → 自动提交：最新版本没通过自测时，提交最后一次自测通过的快照（auto_submitted_verified），
+           否则提交最新的 TopModule.sv（auto_submitted），评测时单独统计
 ```
 
 ### 4.2 工具
@@ -124,7 +126,7 @@ for turn in 1..max_turns:
 | 工具输出结构化（Diagnostic、PPA 摘要） | 已完成 | 从源头上少产生 token |
 | 仿真日志压缩：关键行（error/mismatch/assert）去重 + 头尾截断 | 已完成 | 上千行日志压到约 3k 字符 |
 | 旧工具输出折叠：只保留最近 N 条全文 | 已完成，可做消融 | 反复 lint/simulate 产生的旧日志价值很低 |
-| 代码版本折叠：同一文件多次写入只保留最新 | D3 | 反复改代码会撑大上下文 |
+| 代码版本折叠：同一文件被整份重写后旧版本只留一行 | 已完成，可做消融 | 轨迹显示反复重写 testbench 是 prompt token 大头 |
 | 超预算时用 LLM 做 compaction 摘要 | D3 | 兜底 |
 
 原则：`prepare()` 只生成**视图**，不改原始历史。轨迹文件里存的是完整历史，导出训练数据时不会丢信息。

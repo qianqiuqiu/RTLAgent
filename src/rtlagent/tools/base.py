@@ -18,6 +18,7 @@ class ToolContext:
     task: Task
     env: RTLEnv
     submitted: StepResult | None = None
+    verified_code: str | None = None  # 最后一次自测仿真通过时的 TopModule.sv 内容
     extra: dict[str, Any] = field(default_factory=dict)
 
     def resolve(self, path: str) -> Path:

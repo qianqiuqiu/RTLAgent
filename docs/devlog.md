@@ -105,3 +105,24 @@ qwen3.8-flash，155 题：pass@1 = 74.2%，但其中 20 题是 API 调用失败�
 → 教训：(1) 用参考答案做自检只能证明“不会误杀正确答案”的一部分，覆盖不了参考答案没用到的写法；
   (2) 把“生成”和“判分”解耦，保存原始输出，环境修 bug 后历史实验可以免费重算。
   对 RL 同样关键：奖励函数有 bug 时，已采样的轨迹可以重新打分。
+
+## D3
+
+### 11. 第一条真实 agent 轨迹：30 轮里 23 轮在调试自己写的 testbench
+agent_try（qwen3.8-flash，不思考，3 道 single 失败题）：1/3 通过，平均每题 7.3 万 prompt token、2351 completion token。
+用 `scripts/show_traj.py` 逐轮看 Prob045_edgedetect2：
+- 第 1 轮写出的 16 行设计很可能就是对的；
+- 第 2～23 轮反复修 testbench（整份重写 6 次、局部修改 6 次），不匹配全是 **testbench 采样时序问题**
+  （在时钟上升沿采样，和寄存器更新抢跑），agent 自己也说了 "testbench sampling artifact"；
+- 第 24 轮 `Mismatches: 0`，**通过了却没提交**；第 26 轮又去改设计，改坏了；第 30 轮耗尽，交上去的是坏版本。
+Prob034_dff8：lint 修好了 `output reg`，自测通过就提交，但 testbench 跳过了第一个时钟沿，没发现 X 初值（devlog #2）。
+
+改进（都有回归测试）：
+→ testbench 时序规范写进 prompt：下降沿给输入、下一个下降沿比较；对不上时先怀疑 testbench。
+→ 自测通过（`Mismatches: 0` 且没有失败行）时给 TopModule.sv 做快照，并明确提示可以提交。
+→ 轮数耗尽时，如果最新版本没通过自测，提交最后一次通过的快照（stop_reason=auto_submitted_verified）。
+→ 剩余 5 轮时提醒 agent 收尾。
+→ 上下文：同一文件被 write_file 整份重写后，旧版本在视图里折叠成一行（只折叠后面还有 write 的版本，
+  edit_file 的基础版本保留）。这条轨迹里 prompt token 主要来自 9 次整份写入。
+→ 教训：在 RTL 场景里，agent 的瓶颈不是"写设计"，而是"写一个可信的验证"。
+  验证本身会出错，所以需要明确的停止条件和"最佳版本"兜底。

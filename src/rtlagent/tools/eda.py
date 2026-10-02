@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from ..env.interface import find_illegal_refs
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 MAX_DIAGS = 15
+_PASS_RE = re.compile(r"^\s*Mismatches:\s*0\b", re.M)
+# 失败行：单数 MISMATCH（不含 "Mismatches: 0" 汇总行）、FAIL、非零的 error；"Errors: 0" 不算
+_FAIL_RE = re.compile(r"\bmismatch\b|\bfail(?:ed|ure)?\b|\berrors?\b(?!\s*[:=]\s*0\b)", re.I)
 
 
 def _fmt_diags(diags, limit: int = MAX_DIAGS) -> str:
@@ -67,10 +71,23 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
             f"SIMULATION TIMED OUT after {timeout}s (missing $finish? combinational loop? clock never stops?)."
         )
     parts.append("simulation output:\n" + (compress_log(r.stdout.strip()) or "(no output)"))
+    # 自测通过：按约定输出了 "Mismatches: 0" 且没有失败行。给设计做快照，并提示可以提交
+    passed = (
+        not r.timed_out
+        and bool(_PASS_RE.search(r.stdout))
+        and not any(_FAIL_RE.search(ln) for ln in r.stdout.splitlines() if not _PASS_RE.match(ln))
+    )
+    design = ctx.workspace / f"{ctx.task.top}.sv"
+    if passed and design.is_file() and any(Path(f).name == design.name for f in files):
+        ctx.verified_code = design.read_text()
+        parts.append(
+            "ALL CHECKS PASSED (Mismatches: 0). A snapshot of TopModule.sv was saved. If your testbench covers the "
+            "spec (resets, corner cases, random stimulus), call submit now; avoid further changes without a concrete bug."
+        )
     wave = sim_dir / "wave.vcd"
-    if wave.exists():
+    if wave.exists() and not passed:
         parts.append("waveform: wave.vcd available -> use inspect_wave to look at signals around a failure time.")
-    return ToolResult("\n".join(parts), data={"compile_ok": True, "timed_out": r.timed_out})
+    return ToolResult("\n".join(parts), data={"compile_ok": True, "timed_out": r.timed_out, "passed": passed})
 
 
 def inspect_wave(ctx: ToolContext, signals: list[str], start: int, end: int) -> str:

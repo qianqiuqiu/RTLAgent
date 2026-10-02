@@ -20,8 +20,18 @@ supports (avoid classes, interfaces, assertions with complex sequences).
    - call `$finish`, and dump waves: `initial begin $dumpfile("wave.vcd"); $dumpvars(0, tb); end`.
 4. `simulate` with files ["TopModule.sv", "tb.sv"]. On mismatches, use `inspect_wave` around the first failure
    time, find the root cause, fix the design (or the testbench if the testbench was wrong), and re-run.
+   When the simulation reports ALL CHECKS PASSED and the testbench covers the spec, submit.
 5. Optionally `synthesize` to check for latches and get area/depth.
 6. `submit` TopModule.sv. Submission ends the task, and it is graded by a hidden testbench.
+
+## Testbench timing (the most common source of false mismatches)
+- Race-free pattern for clocked designs: change inputs right after the falling edge (`@(negedge clk)`), and compare
+  outputs at the next falling edge. Never sample outputs exactly at the rising edge where registers update.
+- Keep the reference model in the testbench in lock-step with the DUT: update its state at the same rising edge
+  (e.g. remember the previous input in a `prev` variable updated at posedge) and compare at negedge.
+- For combinational designs: set inputs, wait `#1`, then compare.
+- If the design and your testbench disagree, suspect the testbench first: check the timing on the waveform before
+  changing a design that matches the spec. Do not rewrite a design that already passed without a concrete bug.
 
 ## Rules
 - Never reference testbench signals from the design; never add modules named tb or RefModule to TopModule.sv.
@@ -41,6 +51,11 @@ MEMORY_TEMPLATE = """
 ## Lessons from previous tasks
 {lessons}
 """
+
+BUDGET_WARNING = (
+    "Only {left} turns left. If TopModule.sv passes your testbench, call submit now. Otherwise make one focused fix, "
+    "re-simulate, and submit."
+)
 
 NO_TOOL_NUDGE = (
     "You did not call any tool. Continue working through tools; when the design is verified, call `submit`."

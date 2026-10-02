@@ -193,3 +193,30 @@ def test_regrade_rescores_saved_outputs(tmp_path):
     summary, changes = regrade(tmp_path, with_synth=False)
     assert len(changes) == 3 and summary["pass@1"] == 1.0 and summary["regraded"]
     assert (tmp_path / "results.before_regrade.jsonl").exists()
+
+
+def test_superseded_writes_are_folded_in_view_only():
+    import json
+
+    from rtlagent.context import ContextConfig, ContextManager
+
+    def write(path, content, cid):
+        return {"role": "assistant", "content": "", "tool_calls": [
+            {"id": cid, "type": "function", "function": {"name": "write_file",
+                                                         "arguments": json.dumps({"path": path, "content": content})}}]}
+
+    big = "x\n" * 300
+    msgs = [
+        {"role": "system", "content": "s"},
+        write("tb.sv", big + "v1", "a"),
+        write("TopModule.sv", big + "d1", "b"),
+        write("./tb.sv", big + "v2", "c"),   # 同一文件，路径写法不同
+    ]
+    cm = ContextManager(ContextConfig(elide_old_tool_outputs=False))
+    view = cm.prepare(msgs)
+    args = [json.loads(m["tool_calls"][0]["function"]["arguments"]) for m in view[1:]]
+    assert "superseded" in args[0]["content"]          # tb.sv v1 被折叠
+    assert args[1]["content"].endswith("d1")            # TopModule.sv 只有一版，保留
+    assert args[2]["content"].endswith("v2")            # 最新版保留
+    assert json.loads(msgs[1]["tool_calls"][0]["function"]["arguments"])["content"].endswith("v1")  # 原始历史不变
+    assert cm.stats.folded_writes == 1 and cm.stats.saved_chars > 500

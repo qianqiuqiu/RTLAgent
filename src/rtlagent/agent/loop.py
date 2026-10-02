@@ -20,7 +20,9 @@ from . import prompts
 class AgentConfig:
     max_turns: int = 30
     max_no_tool_nudges: int = 2
-    auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交 TopModule.sv（评测口径需在报告里说明）
+    auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交（评测口径需在报告里说明）
+    prefer_verified_on_exhaust: bool = True  # 自动提交时，最新版本没通过自测就交最后一次通过的快照
+    budget_warning_turns: int = 5         # 剩余这么多轮时提醒 agent 收尾（0 关闭）
 
 
 @dataclass
@@ -84,6 +86,7 @@ class Agent:
             rec.log("message", message=m)
 
         nudges = 0
+        warned = False
         schemas = self.tools.schemas()
         try:
             for turn in range(1, self.cfg.max_turns + 1):
@@ -133,15 +136,30 @@ class Agent:
                 if done:
                     res.stop_reason = "submitted"
                     break
+                left = self.cfg.max_turns - turn
+                if self.cfg.budget_warning_turns and left == self.cfg.budget_warning_turns and not warned:
+                    warned = True
+                    note = {"role": "user", "content": prompts.BUDGET_WARNING.format(left=left)}
+                    messages.append(note)
+                    rec.log("message", message=note)
         except Exception as e:  # LLM 调用失败等
             res.stop_reason = "error"
             res.error = f"{type(e).__name__}: {e}"
             rec.log("error", error=res.error)
 
         if ctx.submitted is None and self.cfg.auto_submit_on_exhaust and res.stop_reason != "error":
-            design = workspace / "TopModule.sv"
-            if design.is_file():
-                ctx.submitted = env.step(design.read_text())
+            design = workspace / f"{task.top}.sv"
+            current = design.read_text() if design.is_file() else None
+            if (
+                self.cfg.prefer_verified_on_exhaust
+                and ctx.verified_code is not None
+                and current != ctx.verified_code
+            ):
+                # 最新版本没通过自测（常见于"通过后继续乱改"），交最后一次通过的版本
+                ctx.submitted = env.step(ctx.verified_code)
+                res.stop_reason = "auto_submitted_verified"
+            elif current is not None:
+                ctx.submitted = env.step(current)
                 res.stop_reason = "auto_submitted"
             else:
                 res.stop_reason = "no_design"

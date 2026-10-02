@@ -54,3 +54,28 @@ def test_llm_error_is_captured(tmp_path, task):
 
     res = Agent(Boom([])).run(task, tmp_path / "ws")
     assert res.stop_reason == "error" and "network down" in res.error
+
+
+def test_exhaustion_submits_last_verified_design(tmp_path, task):
+    """复现 Prob045 的失败模式：自测通过后又把设计改坏，轮数耗尽。应提交通过自测的快照。"""
+    broken = GOOD.replace("q <= d", "q <= ~d")
+    llm = ScriptedLLM(
+        [
+            [("write_file", {"path": "TopModule.sv", "content": GOOD}), ("write_file", {"path": "tb.sv", "content": TB})],
+            [("simulate", {"files": ["TopModule.sv", "tb.sv"]})],          # 通过 -> 快照
+            [("write_file", {"path": "TopModule.sv", "content": broken})],  # 改坏
+            [("lint", {})],
+        ]
+    )
+    res = Agent(llm, cfg=AgentConfig(max_turns=4, budget_warning_turns=0)).run(task, tmp_path / "ws")
+    assert res.stop_reason == "auto_submitted_verified"
+    assert res.result.functional_pass
+    sim_out = [m for m in llm.seen[2] if m["role"] == "tool"][-1]["content"]
+    assert "ALL CHECKS PASSED" in sim_out
+
+
+def test_budget_warning_is_sent_once(tmp_path, task):
+    llm = ScriptedLLM([[("list_files", {})]] * 6)
+    Agent(llm, cfg=AgentConfig(max_turns=6, budget_warning_turns=3)).run(task, tmp_path / "ws")
+    warnings = [m for m in llm.seen[-1] if m["role"] == "user" and "turns left" in m["content"]]
+    assert len(warnings) == 1 and "3 turns left" in warnings[0]["content"]
