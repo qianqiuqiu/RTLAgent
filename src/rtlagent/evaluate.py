@@ -79,6 +79,8 @@ def evaluate(
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.jsonl"
+    if results_path.exists():
+        raise FileExistsError(f"{results_path} already exists; use another --name or delete {out_dir}")
     lock = threading.Lock()
     abort = threading.Event()  # 鉴权/配置类错误不会自愈，第一次出现就停掉后续任务，避免空跑
     llm = make_llm()  # 客户端线程安全，共享即可
