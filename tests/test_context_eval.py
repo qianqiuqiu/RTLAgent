@@ -103,3 +103,11 @@ def test_evaluate_aborts_on_auth_error(tmp_path):
     s = evaluate(BadKey, tasks, tmp_path, EvalConfig(mode="single", workers=1, with_synth=False))
     assert BadKey.calls == 1
     assert s["stop_reasons"]["aborted"] == 9
+
+
+def test_base_url_normalized():
+    from rtlagent.llm.client import LLMConfig
+
+    u = "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    assert LLMConfig(base_url=u + "/chat/completions").base_url == u
+    assert LLMConfig(base_url=u + "/").base_url == u

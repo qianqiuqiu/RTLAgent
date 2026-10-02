@@ -33,7 +33,8 @@ def extract_code(text: str, top: str = "TopModule") -> str:
     return text or ""
 
 
-_FATAL_ERRORS = ("AuthenticationError", "PermissionDeniedError", "NotFoundError")
+# 配置类错误：重试或换题都不会好，出现一次就停
+_FATAL_ERRORS = ("AuthenticationError", "PermissionDeniedError", "NotFoundError", "url error", "model_not_found")
 
 
 def pass_at_k(n: int, c: int, k: int) -> float:

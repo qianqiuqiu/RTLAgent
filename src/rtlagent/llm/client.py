@@ -29,6 +29,18 @@ class LLMConfig:
     price_in: float | None = field(default_factory=lambda: _float_env("RTLAGENT_PRICE_IN"))
     price_out: float | None = field(default_factory=lambda: _float_env("RTLAGENT_PRICE_OUT"))
 
+    def __post_init__(self) -> None:
+        self.base_url = normalize_base_url(self.base_url)
+
+
+def normalize_base_url(url: str) -> str:
+    """控制台常给出完整的 .../v1/chat/completions，而 SDK 会自己拼接 /chat/completions，这里去掉。"""
+    url = url.strip().rstrip("/")
+    for suffix in ("/chat/completions", "/completions"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)]
+    return url
+
 
 def _float_env(name: str) -> float | None:
     v = os.environ.get(name)
