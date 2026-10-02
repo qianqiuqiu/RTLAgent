@@ -124,8 +124,23 @@ def cmd_solve(args) -> int:
     return 0
 
 
+def _failed_task_ids(run_name: str) -> list[str]:
+    """从之前的一次运行里挑出没有通过（任一样本 functional_pass 为假）的题目。"""
+    path = RUNS_DIR / run_name / "results.jsonl"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found")
+    rows = [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()]
+    return sorted({r["task_id"] for r in rows if not r.get("functional_pass")})
+
+
 def cmd_eval(args) -> int:
-    tasks = load_tasks(ids=args.tasks, limit=args.limit)
+    ids = args.tasks
+    if args.failed_from:
+        ids = _failed_task_ids(args.failed_from)
+        print(f"{len(ids)} failed tasks from runs/{args.failed_from}")
+        if not ids:
+            return 0
+    tasks = load_tasks(ids=ids, limit=args.limit)
     name = args.name or f"{args.mode}_{time.strftime('%Y%m%d_%H%M%S')}"
     out = RUNS_DIR / name
     cfg = EvalConfig(
@@ -167,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--mode", choices=["agent", "single"], default="agent")
     sp.add_argument("--tasks", nargs="*", help="task ids or prefixes")
     sp.add_argument("--limit", type=int)
+    sp.add_argument("--failed-from", metavar="RUN", help="only tasks that failed in runs/RUN")
     sp.add_argument("-n", type=int, default=1, help="samples per task (for pass@k)")
     sp.add_argument("-j", type=int, default=4, help="parallel workers")
     sp.add_argument("--name", help="run name under runs/")
