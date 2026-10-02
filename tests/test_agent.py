@@ -79,3 +79,64 @@ def test_budget_warning_is_sent_once(tmp_path, task):
     Agent(llm, cfg=AgentConfig(max_turns=6, budget_warning_turns=3)).run(task, tmp_path / "ws")
     warnings = [m for m in llm.seen[-1] if m["role"] == "user" and "turns left" in m["content"]]
     assert len(warnings) == 1 and "3 turns left" in warnings[0]["content"]
+
+
+SPEC_MODEL_REPLY = (
+    "q is registered (posedge clk).\n```verilog\nmodule TopModule(input clk, input [7:0] d, output reg [7:0] q);\n"
+    "  initial q = 8'h0;\n  always @(posedge clk) q <= d;\nendmodule\n```"
+)
+
+
+def test_cross_check_pauses_submit_once_on_disagreement(tmp_path, task):
+    """独立参考模型（devlog #17）：第一次提交和规格模型不一致 -> 暂停并给反例；同一份代码再交 -> 放行。"""
+    buggy = GOOD.replace("q <= d", "q <= ~d")
+    llm = ScriptedLLM(
+        [
+            SPEC_MODEL_REPLY,  # 独立读者：只看规格，写 SpecModel（照抄了 TopModule 名字，应被改名）
+            [("write_file", {"path": "TopModule.sv", "content": buggy})],
+            [("submit", {})],
+            [("submit", {})],
+        ]
+    )
+    rec = Recorder(tmp_path / "traj.jsonl")
+    res = Agent(llm, cfg=AgentConfig(cross_check=True)).run(task, tmp_path / "ws", recorder=rec)
+    rec.close()
+    paused = [m for m in llm.seen[3] if m["role"] == "tool"][-1]["content"]
+    assert "Submission paused" in paused and "DIFF" in paused and "spec model: q=" in paused
+    assert res.stop_reason == "submitted" and not res.result.functional_pass
+    assert res.info["spec_model"] == "ok" and res.info["spec_model_pass"] is True
+    assert [c["status"] for c in res.info["cross_checks"]] == ["disagree"]
+    # 独立读者的调用不进 agent 的消息历史
+    assert all("reference model, not a design" not in str(m.get("content")) for m in llm.seen[1])
+    events = load(tmp_path / "traj.jsonl")
+    assert any(e["event"] == "spec_model" and "module SpecModel" in e["code"] for e in events)
+
+
+def test_cross_check_agreement_submits_directly(tmp_path, task):
+    llm = ScriptedLLM([SPEC_MODEL_REPLY, [("write_file", {"path": "TopModule.sv", "content": GOOD})], [("submit", {})]])
+    res = Agent(llm, cfg=AgentConfig(cross_check=True)).run(task, tmp_path / "ws")
+    assert res.stop_reason == "submitted" and res.result.functional_pass and res.turns == 2
+    assert [c["status"] for c in res.info["cross_checks"]] == ["agree"]
+
+
+def test_cross_check_skips_unusable_model(tmp_path, task):
+    llm = ScriptedLLM(["I cannot write that.", [("write_file", {"path": "TopModule.sv", "content": GOOD})], [("submit", {})]])
+    res = Agent(llm, cfg=AgentConfig(cross_check=True)).run(task, tmp_path / "ws")
+    assert res.stop_reason == "submitted" and res.info["spec_model"] == "no_code"
+    assert [c["status"] for c in res.info["cross_checks"]] == ["skipped"]
+
+
+def test_spec_oracle_normalizes_outputs_and_repairs_once(task):
+    from rtlagent.agent.crosscheck import SpecOracle
+
+    # 不带 reg 的 output 在 always 里赋值：直接规范化，不需要修复轮
+    plain = SPEC_MODEL_REPLY.replace("output reg [7:0] q", "output [7:0] q")
+    o = SpecOracle.build(ScriptedLLM([plain]), task)
+    assert o.status == "ok" and "output logic [7:0] q" in o.code and o.ports["q"] == ("output", 8)
+    # 其它编译错误：带着报错修一次
+    broken = SPEC_MODEL_REPLY.replace("q <= d;", "q <= d")
+    llm = ScriptedLLM([broken, SPEC_MODEL_REPLY])
+    o = SpecOracle.build(llm, task)
+    assert o.status == "ok" and o.detail == "repaired x1" and "compile errors" in llm.seen[1][-1]["content"]
+    o = SpecOracle.build(ScriptedLLM([broken, broken]), task)
+    assert o.status == "bad_model" and "compile errors" in o.detail

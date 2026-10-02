@@ -142,3 +142,25 @@ def test_simulate_warns_on_silent_runs(tmp_path, task):
     reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": TB}))
     out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
     assert "WARNING" not in out.content and "ALL CHECKS PASSED" in out.content
+
+
+@needs_eda
+def test_diff_tb_combinational_and_reset(tmp_path):
+    """通用对拍 testbench：组合电路、低有效复位口、宽总线都能编译运行。"""
+    from rtlagent.agent.crosscheck import MODEL_TOP, make_diff_tb
+    from rtlagent.env import sim
+
+    ports = {"a": ("input", 40), "b": ("input", 1), "y": ("output", 40)}
+    (tmp_path / "m.sv").write_text(f"module {MODEL_TOP}(input [39:0] a, input b, output [39:0] y); assign y = b ? a : ~a; endmodule")
+    (tmp_path / "d.sv").write_text("module TopModule(input [39:0] a, input b, output [39:0] y); assign y = a; endmodule")
+    (tmp_path / "tb.sv").write_text(make_diff_tb(ports, "TopModule", cycles=50))
+    r = sim.compile_and_run([tmp_path / "m.sv", tmp_path / "d.sv", tmp_path / "tb.sv"], "crosscheck_tb", tmp_path, vcd=False)
+    assert r.compile_ok and "CROSSCHECK checks=50" in r.stdout and "DIFF t=" in r.stdout
+
+    ports = {"clk": ("input", 1), "resetn": ("input", 1), "q": ("output", 4)}
+    body = "always @(posedge clk) if (!resetn) q <= 0; else q <= q + 1;"
+    (tmp_path / "m.sv").write_text(f"module {MODEL_TOP}(input clk, input resetn, output reg [3:0] q); {body} endmodule")
+    (tmp_path / "d.sv").write_text(f"module TopModule(input clk, input resetn, output reg [3:0] q); {body} endmodule")
+    (tmp_path / "tb.sv").write_text(make_diff_tb(ports, "TopModule", cycles=50))
+    r = sim.compile_and_run([tmp_path / "m.sv", tmp_path / "d.sv", tmp_path / "tb.sv"], "crosscheck_tb", tmp_path, vcd=False)
+    assert "CROSSCHECK checks=50 diffs=0" in r.stdout

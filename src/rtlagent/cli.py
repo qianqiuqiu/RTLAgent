@@ -176,7 +176,7 @@ def cmd_eval(args) -> int:
         workers=args.j,
         with_synth=not args.no_synth,
         agent=AgentConfig(max_turns=args.max_turns, tb_independence_check=not args.no_tb_check,
-                          prompt_variant=args.prompt),
+                          prompt_variant=args.prompt, cross_check=args.cross_check),
         context=ContextConfig(elide_old_tool_outputs=not args.no_elide, fold_superseded_writes=not args.no_fold),
     )
     llm_cfg = _llm_cfg(args)
@@ -242,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")
     sp.add_argument("--prompt", choices=["v2", "v3", "v4", "v5"], default="v5", help="agent system prompt variant")
+    sp.add_argument("--cross-check", action="store_true",
+                    help="independent spec-only reference model, differential check before submit")
     sp.add_argument("--no-tb-check", action="store_true",
                     help="ablation: count self-tests as verified even if the testbench reads DUT internals")
     llm_args(sp)
