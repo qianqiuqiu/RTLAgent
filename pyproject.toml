@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "openai>=1.40",
+    "socksio>=1.0",
 ]
 
 [project.scripts]
