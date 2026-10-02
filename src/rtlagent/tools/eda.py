@@ -23,6 +23,37 @@ _PASS_RE = re.compile(r"^\s*Mismatches:\s*0\b", re.M)
 _FAIL_RE = re.compile(r"\bmismatch\b|\bfail(?:ed|ure)?\b|\berrors?\b(?!\s*[:=]\s*0\b)", re.I)
 
 
+_COMMENT_RE = re.compile(r"//.*|/\*[\s\S]*?\*/")
+_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+def _design_ports(design: str, top: str) -> set[str]:
+    """粗略取 DUT 的端口名：模块头里的标识符 + input/output/inout 声明行里的标识符（宁可多放行）。"""
+    design = _COMMENT_RE.sub("", design)
+    names: set[str] = set()
+    m = re.search(rf"\bmodule\s+{top}\b([\s\S]*?\)\s*;)", design)
+    if m:
+        names |= set(_IDENT_RE.findall(m.group(1)))
+    for ln in design.splitlines():
+        if re.match(r"\s*(input|output|inout)\b", ln):
+            names |= set(_IDENT_RE.findall(ln))
+    return names
+
+
+def dut_internal_refs(design: str, testbenches: list[str], top: str) -> list[str]:
+    """testbench 里对 DUT 内部信号的层次化引用（如 dut.prev_in）。
+    用 DUT 自己的内部状态算期望值，等于让设计给自己判分：设计错了，期望值跟着错（devlog #13）。"""
+    ports = _design_ports(design, top)
+    refs: set[str] = set()
+    for tb in testbenches:
+        tb = _COMMENT_RE.sub("", tb)
+        for inst in re.findall(rf"\b{top}\s*(?:#\s*\([^;]*?\)\s*)?(\w+)\s*\(", tb):
+            for sig in re.findall(rf"\b{inst}\s*\.\s*(\w+)", tb):
+                if sig not in ports:
+                    refs.add(f"{inst}.{sig}")
+    return sorted(refs)
+
+
 def _fmt_diags(diags, limit: int = MAX_DIAGS) -> str:
     lines = [f"- {d}" for d in diags[:limit]]
     if len(diags) > limit:
@@ -78,7 +109,19 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
         and not any(_FAIL_RE.search(ln) for ln in r.stdout.splitlines() if not _PASS_RE.match(ln))
     )
     design = ctx.workspace / f"{ctx.task.top}.sv"
-    if passed and design.is_file() and any(Path(f).name == design.name for f in files):
+    has_design = design.is_file() and any(Path(f).name == design.name for f in files)
+    peeks = []
+    if passed and has_design and ctx.extra.get("check_tb_independence", True):
+        tbs = [p.read_text() for p in srcs if p.name != design.name]
+        peeks = dut_internal_refs(design.read_text(), tbs, ctx.task.top)
+    if peeks:
+        parts.append(
+            f"NOT COUNTED AS VERIFIED: the testbench reads DUT-internal signals ({', '.join(peeks[:5])}). Expected "
+            "values derived from the design's own state agree with the design even when it is wrong. Compute "
+            "expected values only from the testbench inputs and the spec (keep your own reference state in the "
+            "testbench), then simulate again."
+        )
+    elif passed and has_design:
         ctx.verified_code = design.read_text()
         parts.append(
             "ALL CHECKS PASSED (Mismatches: 0). A snapshot of TopModule.sv was saved. If your testbench covers the "
@@ -87,7 +130,10 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
     wave = sim_dir / "wave.vcd"
     if wave.exists() and not passed:
         parts.append("waveform: wave.vcd available -> use inspect_wave to look at signals around a failure time.")
-    return ToolResult("\n".join(parts), data={"compile_ok": True, "timed_out": r.timed_out, "passed": passed})
+    return ToolResult(
+        "\n".join(parts),
+        data={"compile_ok": True, "timed_out": r.timed_out, "passed": passed, "dut_internal_refs": peeks},
+    )
 
 
 def inspect_wave(ctx: ToolContext, signals: list[str], start: int, end: int) -> str:

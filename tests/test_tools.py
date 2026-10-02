@@ -1,3 +1,6 @@
+import json
+
+
 from rtlagent.env import RTLEnv
 from rtlagent.tools import ToolContext, default_registry
 
@@ -75,3 +78,37 @@ def test_synthesize_flags_latches(tmp_path, task):
         "  always @(*) if (clk) q = d;\nendmodule\n"
     )
     assert "latches" in reg.call(ctx, "synthesize", "{}").content
+
+
+def test_dut_internal_refs_flags_only_internal_signals():
+    from rtlagent.tools.eda import dut_internal_refs
+
+    design = "module TopModule(input clk, input [7:0] in, output reg [7:0] anyedge);\n  reg [7:0] in_d;\nendmodule\n"
+    tb = (
+        "module tb; TopModule dut(.clk(clk), .in(in), .anyedge(anyedge));\n"
+        "  always @(negedge clk) if (anyedge !== (in ^ dut.in_d)) errs++; // tb.dut.state\n"
+        "  initial $display(\"%h\", dut.anyedge);\nendmodule\n"
+    )
+    assert dut_internal_refs(design, [tb], "TopModule") == ["dut.in_d"]
+    # 参数化实例、非 ANSI 端口声明
+    design2 = "module TopModule(a, y);\n  input a;\n  output y;\n  wire t;\nendmodule\n"
+    tb2 = "module tb; TopModule #(.W(1)) u0 (.a(a), .y(y)); initial if (u0.y !== u0.t) $display(1); endmodule"
+    assert dut_internal_refs(design2, [tb2], "TopModule") == ["u0.t"]
+    assert dut_internal_refs(design2, ["module tb; TopModule u(.a(a), .y(y)); endmodule"], "TopModule") == []
+
+
+@needs_eda
+def test_simulate_does_not_snapshot_self_confirming_testbench(tmp_path, task):
+    """testbench 用 DUT 内部状态当期望值时，Mismatches: 0 不算自测通过（Prob045 v2 的失败模式）。"""
+    reg, ctx = default_registry(), _ctx(tmp_path, task)
+    design = GOOD.replace("always @(posedge clk) q <= d;", "reg [7:0] last; always @(posedge clk) begin q <= ~d; last <= ~d; end")
+    peek = TB.replace("if (q !== d)", "if (q !== dut.last)")
+    reg.call(ctx, "write_file", json.dumps({"path": "TopModule.sv", "content": design}))
+    reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": peek}))
+    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
+    assert "Mismatches: 0" in out.content and "NOT COUNTED AS VERIFIED" in out.content and "dut.last" in out.content
+    assert ctx.verified_code is None
+    # 关闭检查（消融）时保持旧行为
+    ctx.extra["check_tb_independence"] = False
+    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
+    assert "ALL CHECKS PASSED" in out.content and ctx.verified_code == design

@@ -23,6 +23,8 @@ class AgentConfig:
     auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交（评测口径需在报告里说明）
     prefer_verified_on_exhaust: bool = True  # 自动提交时，最新版本没通过自测就交最后一次通过的快照
     budget_warning_turns: int = 5         # 剩余这么多轮时提醒 agent 收尾（0 关闭）
+    prompt_variant: str = "v3"            # v2: 旧 prompt；v3: 先写规格时序表、改期望值须引用规格（devlog #13）
+    tb_independence_check: bool = True    # testbench 读 DUT 内部信号时，自测通过不算数（devlog #13）
 
 
 @dataclass
@@ -72,13 +74,14 @@ class Agent:
         rec = recorder or Recorder(None)
         env = env or RTLEnv(task)
         ctx = ToolContext(workspace=workspace, task=task, env=env)
+        ctx.extra["check_tb_independence"] = self.cfg.tb_independence_check
         t0 = time.time()
         res = AgentResult(task.id, None, "max_turns", 0)
 
         lessons = self.memory.recall(task.spec)
         memory_block = prompts.MEMORY_TEMPLATE.format(lessons=lessons) if lessons else ""
         messages: list[dict] = [
-            {"role": "system", "content": prompts.SYSTEM_PROMPT},
+            {"role": "system", "content": prompts.SYSTEM_PROMPTS[self.cfg.prompt_variant]},
             {"role": "user", "content": prompts.TASK_TEMPLATE.format(spec=task.spec.strip(), memory=memory_block)},
         ]
         rec.log("start", task_id=task.id, tools=self.tools.names())

@@ -65,7 +65,33 @@ def main() -> None:
     if reas:
         print(f"## thinking mode ON for {len(reas)} samples: mean reasoning {statistics.mean(reas):.0f} chars")
 
-    # 4. 每类模型失败的细节
+    # 4. agent：自测结论 vs 隐藏测试（自我确认 = 自测通过但隐藏测试失败，devlog #13）
+    trajs = run / "trajectories"
+    if trajs.is_dir() and any(r.get("turns") for r in rows):
+        cells: dict[tuple[bool, bool], list[str]] = defaultdict(list)
+        peeked = []
+        for r in rows:
+            tag = f"{r['task_id']}__s{r['sample']}"
+            f = trajs / f"{tag}.jsonl"
+            if not f.exists():
+                continue
+            sims = [e.get("data") or {} for e in map(json.loads, f.read_text().splitlines())
+                    if e.get("event") == "tool" and e.get("name") == "simulate"]
+            if any(d.get("dut_internal_refs") for d in sims):
+                peeked.append(tag)
+            last = sims[-1] if sims else {}
+            self_ok = bool(last.get("passed")) and not last.get("dut_internal_refs")
+            cells[(self_ok, bool(r["functional_pass"]))].append(tag)
+        print("\n## last self-test vs hidden test")
+        print(f"  self pass & hidden pass: {len(cells[(True, True)]):3d}")
+        print(f"  self pass & hidden FAIL: {len(cells[(True, False)]):3d}   <- false pass (self-confirmation) "
+              f"{' '.join(cells[(True, False)])}")
+        print(f"  self fail & hidden pass: {len(cells[(False, True)]):3d}")
+        print(f"  self fail & hidden fail: {len(cells[(False, False)]):3d}")
+        if peeked:
+            print(f"  testbench read DUT internals (flagged by simulate): {' '.join(peeked)}")
+
+    # 5. 每类模型失败的细节
     for f in ("syntax_error", "interface_mismatch", "elab_error", "sim_timeout", "func_mismatch", "synth_error"):
         rs = by_fail.get(f, [])
         if not rs:
