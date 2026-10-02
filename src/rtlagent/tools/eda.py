@@ -1,0 +1,174 @@
+"""EDA 工具：lint / simulate / inspect_wave / synthesize / submit。
+
+原则：返回给模型的是"结构化、已压缩"的结果，而不是原始工具输出。
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from ..context import compress_log
+from ..env import lint as lint_mod
+from ..env import sim as sim_mod
+from ..env import synth as synth_mod
+from ..env import vcd as vcd_mod
+from ..env.interface import find_illegal_refs
+from .base import Tool, ToolContext, ToolError, ToolResult
+
+MAX_DIAGS = 15
+
+
+def _fmt_diags(diags, limit: int = MAX_DIAGS) -> str:
+    lines = [f"- {d}" for d in diags[:limit]]
+    if len(diags) > limit:
+        lines.append(f"- ... {len(diags) - limit} more")
+    return "\n".join(lines)
+
+
+def lint(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
+    src = ctx.resolve(path)
+    if not src.is_file():
+        raise ToolError(f"file not found: {path}")
+    errors = [d for d in lint_mod.syntax_check(src) if d.severity == "error"]
+    if errors:
+        return ToolResult(f"SYNTAX ERRORS ({len(errors)}):\n{_fmt_diags(errors)}", data={"errors": len(errors)})
+    top = ctx.task.top if f"module {ctx.task.top}" in src.read_text() else None
+    vl = lint_mod.verilator_lint(src, top)
+    vl_err = [d for d in vl if d.severity == "error"]
+    vl_warn = [d for d in vl if d.severity == "warning"]
+    out = ["syntax OK (iverilog)."]
+    if vl_err:
+        out.append(f"verilator errors ({len(vl_err)}):\n{_fmt_diags(vl_err)}")
+    if vl_warn:
+        out.append(f"verilator warnings ({len(vl_warn)}):\n{_fmt_diags(vl_warn)}")
+    if not vl:
+        out.append("verilator: clean.")
+    return ToolResult("\n".join(out), data={"errors": len(vl_err), "warnings": len(vl_warn)})
+
+
+def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int = 20) -> ToolResult:
+    srcs = []
+    for f in files:
+        p = ctx.resolve(f)
+        if not p.is_file():
+            raise ToolError(f"file not found: {f}")
+        srcs.append(p)
+    sim_dir = ctx.workspace / ".sim"
+    shutil.rmtree(sim_dir, ignore_errors=True)
+    sim_dir.mkdir()
+    r = sim_mod.compile_and_run(srcs, top, sim_dir, timeout=min(timeout, 60))
+    if not r.compile_ok:
+        errs = [d for d in r.compile_diags if d.severity == "error"]
+        return ToolResult(f"COMPILE FAILED ({len(errs)} errors):\n{_fmt_diags(errs)}", data={"compile_ok": False})
+    parts = []
+    if r.timed_out:
+        parts.append(
+            f"SIMULATION TIMED OUT after {timeout}s (missing $finish? combinational loop? clock never stops?)."
+        )
+    parts.append("simulation output:\n" + (compress_log(r.stdout.strip()) or "(no output)"))
+    wave = sim_dir / "wave.vcd"
+    if wave.exists():
+        parts.append("waveform: wave.vcd available -> use inspect_wave to look at signals around a failure time.")
+    return ToolResult("\n".join(parts), data={"compile_ok": True, "timed_out": r.timed_out})
+
+
+def inspect_wave(ctx: ToolContext, signals: list[str], start: int, end: int) -> str:
+    wave = ctx.workspace / ".sim" / "wave.vcd"
+    if not wave.exists():
+        raise ToolError(
+            'no wave.vcd from the last simulation. Add `initial begin $dumpfile("wave.vcd"); $dumpvars(0, tb); end` '
+            "to your testbench and simulate again."
+        )
+    if end < start:
+        raise ToolError("end must be >= start")
+    return vcd_mod.query(vcd_mod.parse_vcd(wave), signals, start, end)
+
+
+def synthesize(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
+    src = ctx.resolve(path)
+    if not src.is_file():
+        raise ToolError(f"file not found: {path}")
+    work = ctx.workspace / ".synth"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    dst = work / src.name
+    dst.write_text(src.read_text())
+    r = synth_mod.synthesize(dst, ctx.task.top)
+    if not r.ok:
+        return ToolResult(f"SYNTHESIS FAILED:\n{r.error}", data={"ok": False})
+    ppa = r.ppa
+    top_cells = sorted(ppa.cell_breakdown.items(), key=lambda kv: -kv[1])[:8]
+    out = [f"synthesis OK. cells={ppa.cells}, logic depth={ppa.depth}", "cells by type: " + ", ".join(f"{k}={v}" for k, v in top_cells)]
+    latches = {k: v for k, v in ppa.cell_breakdown.items() if "DLATCH" in k}
+    if latches:
+        out.append(f"WARNING: latches inferred {latches} -- usually an incomplete if/case in combinational logic.")
+    return ToolResult("\n".join(out), data={"ok": True, "cells": ppa.cells, "depth": ppa.depth})
+
+
+def submit(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
+    src = ctx.resolve(path)
+    if not src.is_file():
+        raise ToolError(f"file not found: {path}")
+    code = src.read_text()
+    if find_illegal_refs(code):
+        # 提前拦截，给模型一次改正机会；真正判分时环境还会再查一次
+        raise ToolError("submission must contain only the design; remove testbench modules / references to tb.*")
+    res = ctx.env.step(code)
+    ctx.submitted = res
+    return ToolResult(
+        f"submitted. hidden evaluation: {res.failure.value}, reward={res.reward:.3f}",
+        terminal=True,
+        data=res.to_dict(),
+    )
+
+
+EDA_TOOLS = [
+    Tool(
+        "lint",
+        "Syntax check (iverilog) + lint (verilator -Wall) a design file. Returns structured errors/warnings.",
+        {"type": "object", "properties": {"path": {"type": "string", "default": "TopModule.sv"}}},
+        lint,
+    ),
+    Tool(
+        "simulate",
+        "Compile and run a simulation with iverilog (SystemVerilog-2012). Pass your design file(s) and your own "
+        "self-checking testbench. Output is compressed to error/mismatch lines plus head/tail.",
+        {
+            "type": "object",
+            "properties": {
+                "files": {"type": "array", "items": {"type": "string"}, "description": "e.g. [\"TopModule.sv\", \"tb.sv\"]"},
+                "top": {"type": "string", "default": "tb", "description": "top-level testbench module"},
+                "timeout": {"type": "integer", "default": 20},
+            },
+            "required": ["files"],
+        },
+        simulate,
+    ),
+    Tool(
+        "inspect_wave",
+        "Query signal values from the last simulation's wave.vcd within a time window [start, end] (simulation time units).",
+        {
+            "type": "object",
+            "properties": {
+                "signals": {"type": "array", "items": {"type": "string"}, "description": "signal names, e.g. [\"clk\", \"q\"]"},
+                "start": {"type": "integer"},
+                "end": {"type": "integer"},
+            },
+            "required": ["signals", "start", "end"],
+        },
+        inspect_wave,
+    ),
+    Tool(
+        "synthesize",
+        "Synthesize the design with yosys to generic gates. Reports cell count (area proxy), logic depth (delay proxy) and latches.",
+        {"type": "object", "properties": {"path": {"type": "string", "default": "TopModule.sv"}}},
+        synthesize,
+    ),
+    Tool(
+        "submit",
+        "Submit the final design for hidden evaluation. This ENDS the task; only call it once you have verified the design.",
+        {"type": "object", "properties": {"path": {"type": "string", "default": "TopModule.sv"}}},
+        submit,
+    ),
+]

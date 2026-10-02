@@ -1,0 +1,56 @@
+from rtlagent.agent import Agent, AgentConfig
+from rtlagent.env import FailureType
+from rtlagent.session.recorder import Recorder, load
+
+from .conftest import ScriptedLLM, needs_data, needs_eda
+from .test_tools import GOOD, TB
+
+pytestmark = [needs_eda, needs_data]
+
+
+def test_full_episode_debug_then_submit(tmp_path, task):
+    buggy = GOOD.replace("q <= d", "q <= ~d")
+    llm = ScriptedLLM(
+        [
+            [("write_file", {"path": "TopModule.sv", "content": buggy}), ("write_file", {"path": "tb.sv", "content": TB})],
+            [("lint", {})],
+            [("simulate", {"files": ["TopModule.sv", "tb.sv"]})],
+            [("inspect_wave", {"signals": ["d", "q"], "start": 0, "end": 30})],
+            [("edit_file", {"path": "TopModule.sv", "old": "~d", "new": "d"})],
+            [("simulate", {"files": ["TopModule.sv", "tb.sv"]})],
+            [("submit", {}), ("lint", {})],  # submit 之后的调用应被跳过
+        ]
+    )
+    rec = Recorder(tmp_path / "traj.jsonl")
+    res = Agent(llm).run(task, tmp_path / "ws", recorder=rec)
+    rec.close()
+
+    assert res.stop_reason == "submitted"
+    assert res.result.failure == FailureType.NONE
+    assert res.turns == 7
+    # 第 3 次仿真结果里能看到 bug
+    sim_out = [m for m in llm.seen[3] if m["role"] == "tool"][-1]["content"]
+    assert "MISMATCH" in sim_out
+    # 每个 tool_call 都有对应的 tool 消息（OpenAI 协议要求）
+    events = load(tmp_path / "traj.jsonl")
+    msgs = [e["message"] for e in events if e["event"] == "message"]
+    call_ids = [c["id"] for m in msgs if m["role"] == "assistant" for c in m.get("tool_calls", [])]
+    tool_ids = [m["tool_call_id"] for m in msgs if m["role"] == "tool"]
+    assert call_ids == tool_ids
+    assert events[-1]["event"] == "end"
+
+
+def test_nudge_then_give_up_then_auto_submit(tmp_path, task):
+    llm = ScriptedLLM([[("write_file", {"path": "TopModule.sv", "content": GOOD})], "I think it's done.", "ok", "bye"])
+    res = Agent(llm, cfg=AgentConfig(max_no_tool_nudges=2)).run(task, tmp_path / "ws")
+    assert res.stop_reason == "auto_submitted"
+    assert res.result.functional_pass
+
+
+def test_llm_error_is_captured(tmp_path, task):
+    class Boom(ScriptedLLM):
+        def chat(self, messages, tools=None):
+            raise ConnectionError("network down")
+
+    res = Agent(Boom([])).run(task, tmp_path / "ws")
+    assert res.stop_reason == "error" and "network down" in res.error

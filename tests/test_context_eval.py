@@ -1,0 +1,69 @@
+from rtlagent.context import ContextConfig, ContextManager, compress_log, truncate_middle
+from rtlagent.evaluate import extract_code, pass_at_k, summarize
+
+
+def test_truncate_and_compress():
+    text = "\n".join(f"line {i}" for i in range(2000))
+    t = truncate_middle(text, 500)
+    assert len(t) < 600 and "omitted" in t and t.startswith("line 0")
+    log = text + "\nMISMATCH at time 1234: q expected 1 got 0\n" + text
+    c = compress_log(log, max_chars=800)
+    assert "MISMATCH at time 1234" in c.split("[raw log")[0]
+
+
+def test_old_tool_outputs_are_elided_but_history_untouched():
+    msgs = [{"role": "system", "content": "s"}]
+    for i in range(10):
+        msgs.append({"role": "tool", "tool_call_id": str(i), "content": f"out{i}\n" + "x" * 1000})
+    cm = ContextManager(ContextConfig(keep_recent_tool_outputs=3))
+    view = cm.prepare(msgs)
+    assert sum("elided" in m["content"] for m in view) == 7
+    assert view[-1]["content"] == msgs[-1]["content"]
+    assert all("elided" not in m["content"] for m in msgs)  # 原始历史不变
+    assert cm.stats.saved_chars > 6000
+
+
+def test_extract_code_and_pass_at_k():
+    text = "blah\n```verilog\nmodule Helper; endmodule\n```\n```systemverilog\nmodule TopModule(); endmodule\n```"
+    assert "TopModule" in extract_code(text)
+    assert pass_at_k(5, 0, 1) == 0 and pass_at_k(5, 5, 1) == 1
+    assert abs(pass_at_k(10, 3, 1) - 0.3) < 1e-9
+    rows = [
+        {"task_id": "a", "functional_pass": True, "reward": 1, "failure": "none"},
+        {"task_id": "a", "functional_pass": False, "reward": 0, "failure": "syntax_error"},
+        {"task_id": "b", "functional_pass": False, "reward": 0.1, "failure": "func_mismatch"},
+        {"task_id": "b", "functional_pass": False, "reward": 0.1, "failure": "func_mismatch"},
+    ]
+    s = summarize(rows, 2)
+    assert s["pass@1"] == 0.25 and s["failure_distribution"]["func_mismatch"] == 2
+
+
+def test_evaluate_single_mode_end_to_end(tmp_path):
+    """用"抄参考答案"的假模型跑通评测流水线：结果文件、汇总、并发。"""
+    import json
+
+    from rtlagent.env import missing_tools
+    from rtlagent.evaluate import EvalConfig, evaluate
+    from rtlagent.llm.client import LLMResponse, UsageStats
+    from rtlagent.tasks import load_tasks
+
+    if missing_tools():
+        import pytest
+
+        pytest.skip("missing EDA tools")
+    tasks = load_tasks(limit=4)
+    answers = {t.spec.strip(): t.ref_path.read_text().replace("RefModule", "TopModule") for t in tasks}
+
+    class Oracle:
+        usage = UsageStats()
+
+        def chat(self, messages, tools=None):
+            spec = next(s for s in answers if s in messages[0]["content"])
+            r = LLMResponse(f"```verilog\n{answers[spec]}\n```", [], "stop", 100, 50)
+            self.usage.add(r)
+            return r
+
+    summary = evaluate(Oracle, tasks, tmp_path, EvalConfig(mode="single", samples=2, workers=4, with_synth=False))
+    assert summary["pass@1"] == 1.0 and summary["tasks"] == 4
+    rows = [json.loads(ln) for ln in (tmp_path / "results.jsonl").read_text().splitlines()]
+    assert len(rows) == 8 and len(list((tmp_path / "trajectories").iterdir())) == 8
