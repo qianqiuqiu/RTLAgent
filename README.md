@@ -8,6 +8,7 @@
 
 - 设计文档：[docs/design.md](docs/design.md)
 - 开发日志：[docs/devlog.md](docs/devlog.md)
+- 交接文档（当前进展与下一步）：[HANDOFF.md](HANDOFF.md)
 
 ## 快速开始
 
