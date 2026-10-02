@@ -149,7 +149,7 @@ def cmd_eval(args) -> int:
         workers=args.j,
         with_synth=not args.no_synth,
         agent=AgentConfig(max_turns=args.max_turns),
-        context=ContextConfig(elide_old_tool_outputs=not args.no_elide),
+        context=ContextConfig(elide_old_tool_outputs=not args.no_elide, fold_superseded_writes=not args.no_fold),
     )
     llm_cfg = _llm_cfg(args)
     out.mkdir(parents=True, exist_ok=True)
@@ -207,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--name", help="run name under runs/")
     sp.add_argument("--no-synth", action="store_true")
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
+    sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")
     llm_args(sp)
 
     sp = sub.add_parser("regrade", help="re-score saved model outputs with the current env (no LLM calls)")
