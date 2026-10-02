@@ -111,3 +111,49 @@ def test_base_url_normalized():
     u = "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
     assert LLMConfig(base_url=u + "/chat/completions").base_url == u
     assert LLMConfig(base_url=u + "/").base_url == u
+
+
+def test_resume_reruns_only_infra_errors(tmp_path):
+    from rtlagent.env import missing_tools
+    from rtlagent.evaluate import EvalConfig, evaluate
+    from rtlagent.llm.client import LLMResponse, UsageStats
+    from rtlagent.tasks import load_tasks
+
+    if missing_tools():
+        import pytest
+
+        pytest.skip("missing EDA tools")
+    tasks = load_tasks(limit=4)
+    answers = {t.spec.strip(): t.ref_path.read_text().replace("RefModule", "TopModule") for t in tasks}
+
+    class Flaky:
+        """前两次调用超时，之后正常。"""
+        usage = UsageStats()
+        calls = 0
+
+        def chat(self, messages, tools=None):
+            Flaky.calls += 1
+            if Flaky.calls <= 2:
+                raise TimeoutError("read timeout")
+            spec = next(s for s in answers if s in messages[0]["content"])
+            return LLMResponse(f"```verilog\n{answers[spec]}\n```", [], "stop", 1, 1)
+
+    cfg = EvalConfig(mode="single", workers=1, with_synth=False)
+    s1 = evaluate(Flaky, tasks, tmp_path, cfg)
+    assert s1["infra_errors"] == 2 and s1["pass_rate_excl_infra_errors"] == 1.0
+    s2 = evaluate(Flaky, tasks, tmp_path, cfg, resume=True)
+    assert s2["infra_errors"] == 0 and s2["pass@1"] == 1.0
+    assert Flaky.calls == 6  # 只补跑了 2 道
+    lines = (tmp_path / "results.jsonl").read_text().splitlines()
+    assert len(lines) == 4
+
+
+def test_retryable_classification():
+    from rtlagent.llm.client import _retryable
+
+    class E(Exception):
+        def __init__(self, code):
+            self.status_code = code
+
+    assert _retryable(TimeoutError()) and _retryable(E(429)) and _retryable(E(503))
+    assert not _retryable(E(400)) and not _retryable(E(401))

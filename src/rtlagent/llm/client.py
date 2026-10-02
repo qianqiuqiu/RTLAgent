@@ -7,6 +7,7 @@ agent 其余部分不用改。
 from __future__ import annotations
 
 import os
+import random
 import threading
 import time
 from dataclasses import dataclass, field
@@ -21,10 +22,11 @@ class LLMConfig:
     base_url: str = field(default_factory=lambda: os.environ.get("RTLAGENT_BASE_URL", DASHSCOPE_BASE_URL))
     api_key_env: str = "DASHSCOPE_API_KEY"
     temperature: float = 0.2
-    max_tokens: int = 4096
-    timeout: float = 120
-    max_retries: int = 3
-    extra_body: dict[str, Any] = field(default_factory=dict)  # 例如 {"enable_thinking": False}
+    max_tokens: int = field(default_factory=lambda: int(os.environ.get("RTLAGENT_MAX_TOKENS", "8192")))
+    timeout: float = field(default_factory=lambda: float(os.environ.get("RTLAGENT_TIMEOUT", "300")))
+    max_retries: int = 5
+    # 例如 {"enable_thinking": False}；也可用环境变量 RTLAGENT_ENABLE_THINKING=0/1 设置
+    extra_body: dict[str, Any] = field(default_factory=lambda: _thinking_from_env())
     # 单价（元 / 百万 token），以百炼控制台为准；不填则只统计 token
     price_in: float | None = field(default_factory=lambda: _float_env("RTLAGENT_PRICE_IN"))
     price_out: float | None = field(default_factory=lambda: _float_env("RTLAGENT_PRICE_OUT"))
@@ -40,6 +42,19 @@ def normalize_base_url(url: str) -> str:
         if url.endswith(suffix):
             url = url[: -len(suffix)]
     return url
+
+
+def _thinking_from_env() -> dict[str, Any]:
+    v = os.environ.get("RTLAGENT_ENABLE_THINKING")
+    if v is None or v == "":
+        return {}
+    return {"enable_thinking": v.lower() in ("1", "true", "yes")}
+
+
+def _retryable(e: Exception) -> bool:
+    """限流 / 超时 / 连接错误 / 5xx 可以重试；鉴权、参数、地址等 4xx 重试也没用。"""
+    status = getattr(e, "status_code", None)
+    return status is None or status == 429 or status >= 500
 
 
 def _float_env(name: str) -> float | None:
@@ -61,6 +76,7 @@ class LLMResponse:
     finish_reason: str | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    reasoning: str | None = None  # 思考模式的推理内容（不回传给模型）
 
     def to_message(self) -> dict:
         msg: dict[str, Any] = {"role": "assistant", "content": self.content or ""}
@@ -125,11 +141,11 @@ class LLMClient:
             try:
                 resp = self._client.chat.completions.create(**kwargs)
                 break
-            except Exception as e:  # 网络错误 / 限流：指数退避
+            except Exception as e:
                 last_err = e
-                if attempt == self.cfg.max_retries:
+                if attempt == self.cfg.max_retries or not _retryable(e):
                     raise
-                time.sleep(2**attempt)
+                time.sleep(min(60, 2 * 2**attempt) * (0.5 + random.random()))  # 指数退避 + 抖动
         else:  # pragma: no cover
             raise RuntimeError(last_err)
         choice = resp.choices[0]
@@ -137,10 +153,14 @@ class LLMClient:
         calls = [
             ToolCall(c.id, c.function.name, c.function.arguments or "{}") for c in (msg.tool_calls or [])
         ]
+        reasoning = getattr(msg, "reasoning_content", None) or (getattr(msg, "model_extra", None) or {}).get(
+            "reasoning_content"
+        )
         r = LLMResponse(
             content=msg.content,
             tool_calls=calls,
             finish_reason=choice.finish_reason,
+            reasoning=reasoning,
             prompt_tokens=getattr(resp.usage, "prompt_tokens", 0) or 0,
             completion_tokens=getattr(resp.usage, "completion_tokens", 0) or 0,
         )

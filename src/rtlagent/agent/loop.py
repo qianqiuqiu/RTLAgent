@@ -99,6 +99,8 @@ class Agent:
                     completion_tokens=resp.completion_tokens,
                     est_view_tokens=estimate_tokens(view),
                     finish_reason=resp.finish_reason,
+                    reasoning_chars=len(resp.reasoning or ""),
+                    reasoning=resp.reasoning,
                 )
                 assistant = resp.to_message()
                 messages.append(assistant)

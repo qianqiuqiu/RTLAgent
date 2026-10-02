@@ -153,11 +153,17 @@ def cmd_eval(args) -> int:
     )
     llm_cfg = _llm_cfg(args)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "config.json").write_text(
-        json.dumps({"argv": sys.argv[1:], "model": llm_cfg.model, "base_url": llm_cfg.base_url,
-                    "temperature": llm_cfg.temperature, "tasks": [t.id for t in tasks]}, indent=2)
-    )
-    summary = evaluate(lambda: LLMClient(llm_cfg), tasks, out, cfg)
+    if args.resume and (out / "config.json").exists():
+        prev = json.loads((out / "config.json").read_text())
+        if prev.get("model") != llm_cfg.model:
+            print(f"warning: resuming a run made with model={prev.get('model')} using model={llm_cfg.model}")
+    else:
+        (out / "config.json").write_text(
+            json.dumps({"argv": sys.argv[1:], "model": llm_cfg.model, "base_url": llm_cfg.base_url,
+                        "temperature": llm_cfg.temperature, "max_tokens": llm_cfg.max_tokens,
+                        "extra_body": llm_cfg.extra_body, "tasks": [t.id for t in tasks]}, indent=2)
+        )
+    summary = evaluate(lambda: LLMClient(llm_cfg), tasks, out, cfg, resume=args.resume)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"\nresults: {out}")
     return 0
@@ -183,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--tasks", nargs="*", help="task ids or prefixes")
     sp.add_argument("--limit", type=int)
     sp.add_argument("--failed-from", metavar="RUN", help="only tasks that failed in runs/RUN")
+    sp.add_argument("--resume", action="store_true", help="re-run only samples that hit API errors in runs/NAME")
     sp.add_argument("-n", type=int, default=1, help="samples per task (for pass@k)")
     sp.add_argument("-j", type=int, default=4, help="parallel workers")
     sp.add_argument("--name", help="run name under runs/")

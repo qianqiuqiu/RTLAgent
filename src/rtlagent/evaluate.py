@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,9 @@ def extract_code(text: str, top: str = "TopModule") -> str:
     return text or ""
 
 
+# 这些停止原因属于基础设施问题（API 调用失败），不是模型能力问题
+INFRA_STOP_REASONS = ("error", "aborted")
+
 # 配置类错误：重试或换题都不会好，出现一次就停
 _FATAL_ERRORS = ("AuthenticationError", "PermissionDeniedError", "NotFoundError", "url error", "model_not_found")
 
@@ -60,12 +64,15 @@ def run_single(llm: ChatModel, task: Task, env: RTLEnv, rec: Recorder) -> dict:
     code = extract_code(resp.content or "", task.top)
     res = env.step(code)
     rec.log("message", message=messages[0])
+    rec.log("llm", finish_reason=resp.finish_reason, reasoning_chars=len(resp.reasoning or ""), reasoning=resp.reasoning)
     rec.log("message", message=resp.to_message())
     rec.log("end", result=res.to_dict())
     return {
         "turns": 1,
         "prompt_tokens": resp.prompt_tokens,
         "completion_tokens": resp.completion_tokens,
+        "finish_reason": resp.finish_reason,          # "length" 表示输出被截断
+        "reasoning_chars": len(resp.reasoning or ""),
         "stop_reason": "single",
         "result": res.to_dict(),
     }
@@ -77,11 +84,20 @@ def evaluate(
     out_dir: Path,
     cfg: EvalConfig,
     make_memory: Callable[[], object] | None = None,
+    resume: bool = False,
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.jsonl"
+    kept: list[dict] = []
     if results_path.exists():
-        raise FileExistsError(f"{results_path} already exists; use another --name or delete {out_dir}")
+        if not resume:
+            raise FileExistsError(f"{results_path} already exists; use another --name, --resume, or delete {out_dir}")
+        # 续跑：保留正常完成的样本，只重跑调用失败 / 被中止的样本
+        old = [json.loads(ln) for ln in results_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        kept = [r for r in old if r.get("stop_reason") not in INFRA_STOP_REASONS]
+        results_path.write_text("".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in kept))
+        print(f"resume: keeping {len(kept)} finished samples, re-running {len(old) - len(kept)}")
+    done = {(r["task_id"], r["sample"]) for r in kept}
     lock = threading.Lock()
     abort = threading.Event()  # 鉴权/配置类错误不会自愈，第一次出现就停掉后续任务，避免空跑
     llm = make_llm()  # 客户端线程安全，共享即可
@@ -92,7 +108,10 @@ def evaluate(
             return {"task_id": task.id, "sample": sample, "mode": cfg.mode, "stop_reason": "aborted",
                     "failure": "no_result", "functional_pass": False, "reward": 0.0}
         env = RTLEnv(task, with_synth=cfg.with_synth)
-        rec = Recorder(out_dir / "trajectories" / f"{tag}.jsonl")
+        traj = out_dir / "trajectories" / f"{tag}.jsonl"
+        traj.unlink(missing_ok=True)  # 续跑时丢弃失败那次的轨迹
+        shutil.rmtree(out_dir / "workspaces" / tag, ignore_errors=True)
+        rec = Recorder(traj)
         try:
             if cfg.mode == "single":
                 row = run_single(llm, task, env, rec)
@@ -124,10 +143,12 @@ def evaluate(
             print("fatal API error, aborting remaining tasks (run `rtlagent doctor`)", flush=True)
         return row
 
-    jobs = [(t, s) for t in tasks for s in range(cfg.samples)]
+    jobs = [(t, s) for t in tasks for s in range(cfg.samples) if (t.id, s) not in done]
     with ThreadPoolExecutor(cfg.workers) as ex:
-        rows = list(ex.map(lambda a: job(*a), jobs))
+        rows = kept + list(ex.map(lambda a: job(*a), jobs))
     summary = summarize(rows, cfg.samples)
+    if kept:
+        summary["resumed_from_samples"] = len(kept)  # usage 只统计本次新增调用
     summary["usage"] = llm.usage.to_dict()
     cost = getattr(llm, "cfg", None) and llm.usage.cost(llm.cfg)
     if cost is not None:
@@ -146,14 +167,20 @@ def summarize(rows: list[dict], n_samples: int) -> dict:
         vals = [pass_at_k(len(rs), sum(r["functional_pass"] for r in rs), k) for rs in by_task.values()]
         pass_k[f"pass@{k}"] = round(sum(vals) / len(vals), 4) if vals else 0.0
     n = len(rows) or 1
+    # 排除 API 调用失败的样本后的通过率：调用失败不代表模型做错，补跑前用这个数
+    valid = [r for r in rows if r.get("stop_reason") not in INFRA_STOP_REASONS]
+    infra = len(rows) - len(valid)
     return {
         "tasks": len(by_task),
         "samples_per_task": n_samples,
         **pass_k,
+        "infra_errors": infra,
+        "pass_rate_excl_infra_errors": round(sum(r["functional_pass"] for r in valid) / len(valid), 4) if valid else 0.0,
         "mean_reward": round(sum(r["reward"] for r in rows) / n, 4),
         "failure_distribution": dict(Counter(r["failure"] for r in rows).most_common()),
         "stop_reasons": dict(Counter(r.get("stop_reason") for r in rows).most_common()),
         "mean_turns": round(sum(r.get("turns") or 0 for r in rows) / n, 2),
         "mean_prompt_tokens": round(sum(r.get("prompt_tokens") or 0 for r in rows) / n),
         "mean_completion_tokens": round(sum(r.get("completion_tokens") or 0 for r in rows) / n),
+        "truncated_outputs": sum(r.get("finish_reason") == "length" for r in rows),
     }
