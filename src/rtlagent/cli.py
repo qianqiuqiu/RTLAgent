@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 from .agent import Agent, AgentConfig
 from .context import ContextConfig, ContextManager
 from .env import RTLEnv, missing_tools
+from .env.toolchain import OPTIONAL_TOOLS
 from .evaluate import EvalConfig, evaluate
 from .llm import LLMClient, LLMConfig
 from .session import Recorder
@@ -70,6 +72,9 @@ def cmd_doctor(args) -> int:
     ok = True
     miss = missing_tools()
     print(f"EDA tools: {'OK' if not miss else 'MISSING ' + str(miss)}")
+    opt = [t for t in OPTIONAL_TOOLS if shutil.which(t) is None]
+    if opt:
+        print(f"  optional (not installed, fallback in use): {opt}")
     ok &= not miss
     has_data = DEFAULT_ROOT.exists()
     print(f"VerilogEval: {'OK (' + str(len(load_tasks())) + ' tasks)' if has_data else 'missing -> scripts/fetch_verilog_eval.sh'}")
@@ -79,7 +84,8 @@ def cmd_doctor(args) -> int:
     src = _ENV_SOURCE.get(cfg.api_key_env, "shell")
     print(f"LLM: model={cfg.model} base_url={cfg.base_url}")
     if not key:
-        print(f"  api_key: NOT SET ({cfg.api_key_env})")
+        hint = "" if Path(".env").exists() else " -- no .env in current directory (run from the project root)"
+        print(f"  api_key: NOT SET ({cfg.api_key_env}){hint}")
         return 1
     print(f"  api_key: {_mask(key)} from {src}")
     if key != key.strip() or any(c in key for c in "\"' "):

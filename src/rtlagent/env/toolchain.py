@@ -8,7 +8,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_TOOLS = ("iverilog", "vvp", "verilator", "yosys", "sv2v")
+REQUIRED_TOOLS = ("iverilog", "vvp", "verilator", "yosys")
+OPTIONAL_TOOLS = ("sv2v",)  # 缺失时 to_verilog 会退回轻量改写
 
 
 @dataclass
