@@ -1,7 +1,7 @@
 # 交接文档（给在本地持续运行的 agent）
 
 > 你在用户的 Mac 上工作，可以自己跑命令、读输出、改代码、提交。用户不会再把输出复制给你。
-> 先读完这份文档，再读 `docs/design.md`（架构）和 `docs/devlog.md`（踩过的坑，共 11 条，**一定要读**）。
+> 先读完这份文档，再读 `docs/design.md`（架构）和 `docs/devlog.md`（踩过的坑，共 17 条，开头有一段“主线”，**一定要读**）。
 
 ## 1. 项目是什么
 
@@ -23,7 +23,7 @@
   ```bash
   git pull
   uv run rtlagent doctor            # 最后一行要是 ping: OK
-  uv run pytest -q                  # 当前 40 个测试全过
+  uv run pytest -q                  # 当前 35 个测试全过
   ```
 
 ## 3. 当前结果（截至交接时）
@@ -34,12 +34,11 @@
 | `single_nothink` | 单次生成，不思考，155 题 | **pass@1 = 67.7%**（105/155） | 输出 671 |
 | `agent_try` | agent v1，不思考，single_nothink 失败题的前 3 道 | 1/3 | prompt 72.7k |
 | `agent_v2` | agent v2（快照、预算提醒、testbench 时序规范、折叠旧版本） | 1/3 | prompt 41.5k（**-43%**） |
-
 | `agent_v4_p0` | agent v4，P0 开发集 4 题 × 2 | **7/8**（v2 同批 3/8） | prompt 113k |
-| `agent_v4_heldout` / `_heldout2` | agent v4，两个留出集各 15 题 | 9/15、9/15（v2 / v5 成对比较也都是 9/15） | prompt 约 110k |
-| `agent_v4cc_heldout` / `_heldout2` | v4 + 独立参考模型对拍 | 9/15、10/15 | prompt 约 145k |
+| `agent_v4_heldout` / `_heldout2` | agent v4，两个留出集各 15 题 | 9/15、9/15（v2 / v5 成对比较也都是 9/15；v5 代码已删） | prompt 约 110k |
+| `agent_v4cc_heldout` / `_heldout2` | v4 + 独立参考模型对拍（已放弃，代码已删） | 9/15、10/15 | prompt 约 145k |
 
-2026-10-02 这一轮的细节见 devlog #13～#16 和末尾的“本轮小结”。
+2026-10-02 这一轮的细节见 devlog 开头的“主线”、#13～#17 和末尾的“本轮小结”。当前代码里的 agent 就是 v4。
 
 agent 的 3 道题：Prob034_dff8、Prob039_always_if、Prob045_edgedetect2。**3 道题只能看方向，不能下结论。**
 
@@ -52,10 +51,10 @@ single_nothink 的 50 道失败题：24 个 syntax_error（其中 12 个是 `out
    不要加针对某一道题的提示。改进必须是通用的 RTL / 验证知识。
 2. **改了 `src/rtlagent/env/` 后必须跑**：`uv run pytest -q` 和 `uv run python scripts/check_env.py -j 4`（要求 155/155 none），
    然后对已有运行跑 `uv run rtlagent regrade <run>`，不需要重新调用模型。
-3. **实验口径**：一次运行里不要混用开/关思考、不同模型或不同代码版本。每次改动用新的 `--name`（如 `agent_v3`），
+3. **实验口径**：一次运行里不要混用开/关思考、不同模型或不同代码版本。每次改动用新的 `--name`（如 `agent_exp1`），
    并用 `scripts/compare_runs.py` 和之前的运行逐题对比。
 4. **调用失败要补跑**，不要排除（devlog #9）：`uv run rtlagent eval ... --name <同名> --resume -j 2`。
-5. **控制成本**（免费额度有限）：agent 现在大约每题 4 万 prompt token。先用 3～5 道题验证想法，确认方向后再扩大。
+5. **控制成本**（免费额度有限）：agent（v4）现在大约每题 11 万 prompt token。先用 3～5 道题验证想法，确认方向后再扩大。
    单次运行超过 30 道题之前，先在 devlog 里写清楚目的和预计 token 数。
 6. **记录**：每个有意义的发现都按现有格式追加到 `docs/devlog.md`（现象 → 原因 → 改动 → 教训），这是用户面试的素材。
 7. **提交**：在分支 `claude/affectionate-sagan-iqen9b` 上提交并 push，小步提交，提交信息说清楚改了什么、为什么。
@@ -65,12 +64,12 @@ single_nothink 的 50 道失败题：24 个 syntax_error（其中 12 个是 `out
 
 ```bash
 # 1) 小规模跑一次
-RTLAGENT_ENABLE_THINKING=0 uv run rtlagent eval --mode agent --tasks Prob045 Prob066 Prob078 --name agent_v3 -j 2
+RTLAGENT_ENABLE_THINKING=0 uv run rtlagent eval --mode agent --tasks Prob045 Prob066 Prob078 --name agent_exp1 -j 2
 # 2) 看汇总和逐题对比
-uv run python scripts/analyze_run.py agent_v3
-uv run python scripts/compare_runs.py agent_v2 agent_v3
+uv run python scripts/analyze_run.py agent_exp1
+uv run python scripts/compare_runs.py agent_v4_p0 agent_exp1
 # 3) 逐轮看失败的轨迹，找卡点
-uv run python scripts/show_traj.py agent_v3 Prob045          # 加 --full 看工具输出全文
+uv run python scripts/show_traj.py agent_exp1 Prob045          # 加 --full 看工具输出全文
 # 4) 改代码 → 写回归测试（tests/conftest.py 里有 ScriptedLLM，可以离线复现失败模式）→ pytest
 # 5) 用新的 --name 重跑同一批题，对比；方向对了再扩大题量
 ```
@@ -80,9 +79,9 @@ uv run python scripts/show_traj.py agent_v3 Prob045          # 加 --full 看工
 ## 6. 下一步（按优先级）
 
 ### P0：自测“自我确认”——agent 改 testbench 去迎合错误的设计
-**状态（2026-10-02）**：“改期望值迎合设计”已消除（测试先行 prompt v3+，见 devlog #13～#16），
-但留出集通过率没变：剩下的是设计和测试共享同一遍误读。第三个办法（独立参考模型，`--cross-check`）也已试过：
-30 道留出题 19/30 vs 18/30，逐条归因没有带来真实修复（devlog #17）。P0 告一段落，建议转向 P2 或让读规格这一步开思考。
+**状态（2026-10-02）：告一段落。** “改期望值迎合设计”已由测试先行消除（devlog #13～#14），但留出集通过率没变：
+剩下的是设计和测试共享同一遍对规格的误读（#15）。下面三个办法都试过了，第三个（独立参考模型）没有带来真实修复，
+代码已删除（#16）。建议转向 P2，或者只在“读规格”这一步开思考。
 以下是原始描述。
 
 **最重要的发现。** Prob045 规格写的是 “set to 1 **the cycle after** the transition”，即输出应该是寄存器输出、晚一拍。
@@ -99,9 +98,10 @@ agent 两次都写成了组合逻辑（早一拍）。testbench 报不匹配时�
 验证用的题（同类时序问题）：Prob045_edgedetect2、Prob066_edgecapture、Prob078_dualedge、Prob063_review2015_shiftcount。
 注意：这些题的选择只是用来观察，不要把它们的具体内容写进 prompt。
 
-### P1：扩大评测，验证 v2/v3 是否真的有效
+### P1：扩大评测，验证 agent（v4）是否真的有效
 - 在 single_nothink 的 50 道失败题里取 20 道跑 agent，并**另取 10 道 single 已通过的题**，检查 agent 会不会把对的改错。
-  “从已通过题里随机抽样”还没有现成参数，可以给 `eval` 加一个 `--sample-passed-from RUN N --seed S`。
+  已有参数：`--failed-from RUN --n-failed N --passed-from RUN --n-passed M --seed S --exclude 前缀...`。
+  2026-10-02 已在两个留出集（各 10 道失败题 + 5 道通过题）上跑过 v4，见 devlog #15。
 - 最终要拿到“同一批题上 single_nothink vs agent”的对比，以及“agent（不思考） vs single_full（思考）”的参照。
 
 ### P2：D4 记忆（错误经验库）

@@ -18,7 +18,6 @@ from ..env.interface import find_illegal_refs
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 MAX_DIAGS = 15
-MAX_CROSS_CHECK_PAUSES = 2  # 每道题最多因对拍不一致暂停两次提交，避免来回拉扯
 _PASS_RE = re.compile(r"^\s*Mismatches:\s*0\b", re.M)
 # 失败行：单数 MISMATCH（不含 "Mismatches: 0" 汇总行）、FAIL、非零的 error；"Errors: 0" 不算
 _FAIL_RE = re.compile(r"\bmismatch\b|\bfail(?:ed|ure)?\b|\berrors?\b(?!\s*[:=]\s*0\b)", re.I)
@@ -104,7 +103,7 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
         )
     parts.append("simulation output:\n" + (compress_log(r.stdout.strip()) or "(no output)"))
     # 静默失败：没有 $finish 说明事件队列空了（常见：testbench 没有时钟发生器），没有汇总行说明什么都没检查。
-    # v3b 里有两条轨迹各花了约 18 轮盯着只有一行 "VCD info" 的输出（devlog #13）
+    # 有两条轨迹各花了约 18 轮盯着只有一行 "VCD info" 的输出（devlog #14）
     if not r.timed_out and "$finish called" not in r.stdout:
         parts.append(
             "WARNING: the simulation stopped without reaching $finish because no events were left to run. Usually "
@@ -122,7 +121,7 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
     design = ctx.workspace / f"{ctx.task.top}.sv"
     has_design = design.is_file() and any(Path(f).name == design.name for f in files)
     peeks = []
-    if passed and has_design and ctx.extra.get("check_tb_independence", True):
+    if passed and has_design:
         tbs = [p.read_text() for p in srcs if p.name != design.name]
         peeks = dut_internal_refs(design.read_text(), tbs, ctx.task.top)
     if peeks:
@@ -188,20 +187,6 @@ def submit(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
     if find_illegal_refs(code):
         # 提前拦截，给模型一次改正机会；真正判分时环境还会再查一次
         raise ToolError("submission must contain only the design; remove testbench modules / references to tb.*")
-    oracle = ctx.extra.get("spec_oracle")
-    cleared = ctx.extra.setdefault("cross_check_cleared", set())
-    if oracle is not None and code not in cleared and len(cleared) < MAX_CROSS_CHECK_PAUSES:
-        # 独立参考模型对拍（devlog #17）：不一致时暂停一次提交，同一份代码再次提交就放行
-        cc = oracle.check(code)
-        ctx.extra.setdefault("cross_checks", []).append(cc.to_dict())
-        if cc.status == "disagree":
-            cleared.add(code)
-            from ..agent.crosscheck import DISAGREE_MESSAGE
-
-            msg = (DISAGREE_MESSAGE.format(diffs=cc.diffs, checks=cc.checks, report=cc.report) if cc.checks
-                   else f"Submission paused for one cross-check: {cc.report}. Check the port list against the "
-                        "specification; if yours is right, call submit again unchanged.")
-            return ToolResult(msg, data={"cross_check": cc.to_dict()})
     res = ctx.env.step(code)
     ctx.submitted = res
     ctx.extra["submitted_code"] = code

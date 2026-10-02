@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +14,6 @@ from ..session import Recorder
 from ..tasks import Task
 from ..tools import ToolContext, ToolRegistry, default_registry
 from . import prompts
-from .crosscheck import MODEL_TOP, SpecOracle
 
 
 SUBMITTED_FILE = "submitted.sv"  # 运行结束后写入，agent 看不到
@@ -28,9 +26,6 @@ class AgentConfig:
     auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交（评测口径需在报告里说明）
     prefer_verified_on_exhaust: bool = True  # 自动提交时，最新版本没通过自测就交最后一次通过的快照
     budget_warning_turns: int = 5         # 剩余这么多轮时提醒 agent 收尾（0 关闭）
-    prompt_variant: str = "v5"            # v2 旧版；v3 测试先行；v4 激励/时序规范；v5 规格示例作字面期望值（devlog #13-15）
-    cross_check: bool = False            # 独立参考模型：另一次 LLM 调用只看规格写 SpecModel，提交前对拍（devlog #17）
-    tb_independence_check: bool = True    # testbench 读 DUT 内部信号时，自测通过不算数（devlog #13）
 
 
 @dataclass
@@ -44,7 +39,6 @@ class AgentResult:
     completion_tokens: int = 0
     elapsed: float = 0.0
     error: str | None = None
-    info: dict = field(default_factory=dict)   # 分析用的附加信息（如独立参考模型的状态），不影响判分
 
     def to_dict(self) -> dict:
         return {
@@ -56,7 +50,6 @@ class AgentResult:
             "completion_tokens": self.completion_tokens,
             "elapsed": round(self.elapsed, 2),
             "error": self.error,
-            **({"info": self.info} if self.info else {}),
             "result": self.result.to_dict() if self.result else None,
         }
 
@@ -82,33 +75,23 @@ class Agent:
         rec = recorder or Recorder(None)
         env = env or RTLEnv(task)
         ctx = ToolContext(workspace=workspace, task=task, env=env)
-        ctx.extra["check_tb_independence"] = self.cfg.tb_independence_check
         t0 = time.time()
         res = AgentResult(task.id, None, "max_turns", 0)
 
         lessons = self.memory.recall(task.spec)
         memory_block = prompts.MEMORY_TEMPLATE.format(lessons=lessons) if lessons else ""
         messages: list[dict] = [
-            {"role": "system", "content": prompts.SYSTEM_PROMPTS[self.cfg.prompt_variant]},
+            {"role": "system", "content": prompts.SYSTEM_PROMPT},
             {"role": "user", "content": prompts.TASK_TEMPLATE.format(spec=task.spec.strip(), memory=memory_block)},
         ]
         rec.log("start", task_id=task.id, tools=self.tools.names())
         for m in messages:
             rec.log("message", message=m)
 
-        oracle = None
         nudges = 0
         warned = False
         schemas = self.tools.schemas()
         try:
-            if self.cfg.cross_check:
-                oracle = SpecOracle.build(self.llm, task)
-                res.prompt_tokens += oracle.prompt_tokens
-                res.completion_tokens += oracle.completion_tokens
-                ctx.extra["spec_oracle"] = oracle
-                # 不进 agent 的消息历史；轨迹里单独记录，便于分析第二遍阅读本身对不对
-                rec.log("spec_model", status=oracle.status, detail=oracle.detail, code=oracle.code,
-                        prompt_tokens=oracle.prompt_tokens, completion_tokens=oracle.completion_tokens)
             for turn in range(1, self.cfg.max_turns + 1):
                 res.turns = turn
                 view = self.context.prepare(messages)
@@ -190,16 +173,6 @@ class Agent:
         if ctx.extra.get("submitted_code") is not None:
             # 真正被判分的代码（自动提交快照时不是工作区里最新的 TopModule.sv），regrade 用它
             (workspace / SUBMITTED_FILE).write_text(ctx.extra["submitted_code"])
-        if oracle is not None:
-            res.info["spec_model"] = oracle.status
-            if oracle.code and oracle.status == "ok":
-                # 只用于分析（参考模型本身能不能过隐藏测试），不回传给 agent
-                graded = RTLEnv(task, with_synth=False).step(re.sub(rf"\b{MODEL_TOP}\b", task.top, oracle.code))
-                res.info["spec_model_pass"] = graded.functional_pass
-                rec.log("spec_model_graded", failure=graded.failure.value, hints=graded.output_hints)
-            res.info["cross_checks"] = [
-                {k: v for k, v in c.items() if k != "report"} for c in ctx.extra.get("cross_checks", [])
-            ]
         res.elapsed = time.time() - t0
         outcome = res.to_dict()
         rec.log("end", **outcome, context_stats=vars(self.context.stats))

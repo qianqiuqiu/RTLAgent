@@ -34,7 +34,7 @@ def edit_file(ctx: ToolContext, path: str, old: str, new: str) -> ToolResult:
     text = p.read_text()
     count = text.count(old)
     if count == 0:
-        # 模型常把缩进/换行抄错（v3b 一条轨迹 19 次 edit 失败 11 次）：忽略空白差异，唯一匹配时照样替换
+        # 模型常把缩进/换行抄错（一条轨迹 19 次 edit 失败 11 次，devlog #14）：忽略空白差异，唯一匹配时照样替换
         tokens = old.split()
         hits = list(re.finditer(r"\s+".join(map(re.escape, tokens)), text)) if tokens else []
         if len(hits) != 1:

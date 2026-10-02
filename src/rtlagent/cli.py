@@ -13,6 +13,7 @@ import json
 import os
 import random
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -175,19 +176,24 @@ def cmd_eval(args) -> int:
         samples=args.n,
         workers=args.j,
         with_synth=not args.no_synth,
-        agent=AgentConfig(max_turns=args.max_turns, tb_independence_check=not args.no_tb_check,
-                          prompt_variant=args.prompt, cross_check=args.cross_check),
+        agent=AgentConfig(max_turns=args.max_turns),
         context=ContextConfig(elide_old_tool_outputs=not args.no_elide, fold_superseded_writes=not args.no_fold),
     )
     llm_cfg = _llm_cfg(args)
     out.mkdir(parents=True, exist_ok=True)
+    commit = _git_commit()
     if args.resume and (out / "config.json").exists():
+        # 续跑必须和原运行同一口径（HANDOFF 规则 3）：模型、参数、代码版本有一个不同就提醒
         prev = json.loads((out / "config.json").read_text())
         if prev.get("model") != llm_cfg.model:
             print(f"warning: resuming a run made with model={prev.get('model')} using model={llm_cfg.model}")
+        if _run_args(prev.get("argv", [])) != _run_args(sys.argv[1:]):
+            print(f"warning: resuming with different arguments than the original run: {prev.get('argv')}")
+        if prev.get("git_commit") != commit:
+            print(f"warning: resuming a run made at commit {prev.get('git_commit')} with code at {commit}")
     else:
         (out / "config.json").write_text(
-            json.dumps({"argv": sys.argv[1:], "model": llm_cfg.model, "base_url": llm_cfg.base_url,
+            json.dumps({"argv": sys.argv[1:], "git_commit": commit, "model": llm_cfg.model, "base_url": llm_cfg.base_url,
                         "temperature": llm_cfg.temperature, "max_tokens": llm_cfg.max_tokens,
                         "extra_body": llm_cfg.extra_body, "tasks": [t.id for t in tasks]}, indent=2)
         )
@@ -195,6 +201,31 @@ def cmd_eval(args) -> int:
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"\nresults: {out}")
     return 0
+
+
+def _git_commit() -> str | None:
+    """记录代码版本：实验可复现靠提交编号，不靠在代码里保留旧版本的开关。"""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "src"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+
+
+def _run_args(argv: list[str]) -> list[str]:
+    """比较两次运行的参数时忽略 --resume 和并发数 -j。"""
+    out, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a == "-j":
+            skip = True
+        elif a != "--resume" and not a.startswith("-j"):
+            out.append(a)
+    return out
 
 
 def cmd_regrade(args) -> int:
@@ -241,11 +272,6 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--no-synth", action="store_true")
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")
-    sp.add_argument("--prompt", choices=["v2", "v3", "v4", "v5"], default="v5", help="agent system prompt variant")
-    sp.add_argument("--cross-check", action="store_true",
-                    help="independent spec-only reference model, differential check before submit")
-    sp.add_argument("--no-tb-check", action="store_true",
-                    help="ablation: count self-tests as verified even if the testbench reads DUT internals")
     llm_args(sp)
 
     sp = sub.add_parser("regrade", help="re-score saved model outputs with the current env (no LLM calls)")

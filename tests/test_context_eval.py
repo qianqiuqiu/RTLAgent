@@ -241,3 +241,12 @@ def test_eval_task_sampling_is_seeded_and_excludes(tmp_path, monkeypatch):
     assert all(int(t[4:7]) % 3 for t in failed) and all(int(t[4:7]) % 3 == 0 for t in passed)
     assert not {"Prob001_x", "Prob002_x"} & set(a)
     assert a != cli._select_ids(argparse.Namespace(**{**ns, "seed": 2}))
+
+
+def test_resume_compares_args_without_resume_and_workers():
+    from rtlagent import cli
+
+    a = ["eval", "--tasks", "Prob045", "--name", "x", "-j", "4"]
+    assert cli._run_args(a) == cli._run_args(a[:-2] + ["--resume", "-j", "2"])
+    assert cli._run_args(a) != cli._run_args(a + ["--no-fold"])
+    assert cli._git_commit() is None or len(cli._git_commit()) >= 7

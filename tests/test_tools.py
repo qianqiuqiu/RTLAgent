@@ -99,7 +99,7 @@ def test_dut_internal_refs_flags_only_internal_signals():
 
 @needs_eda
 def test_simulate_does_not_snapshot_self_confirming_testbench(tmp_path, task):
-    """testbench 用 DUT 内部状态当期望值时，Mismatches: 0 不算自测通过（Prob045 v2 的失败模式）。"""
+    """testbench 用 DUT 内部状态当期望值时，Mismatches: 0 不算自测通过（devlog #13）。"""
     reg, ctx = default_registry(), _ctx(tmp_path, task)
     design = GOOD.replace("always @(posedge clk) q <= d;", "reg [7:0] last; always @(posedge clk) begin q <= ~d; last <= ~d; end")
     peek = TB.replace("if (q !== d)", "if (q !== dut.last)")
@@ -108,10 +108,6 @@ def test_simulate_does_not_snapshot_self_confirming_testbench(tmp_path, task):
     out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
     assert "Mismatches: 0" in out.content and "NOT COUNTED AS VERIFIED" in out.content and "dut.last" in out.content
     assert ctx.verified_code is None
-    # 关闭检查（消融）时保持旧行为
-    ctx.extra["check_tb_independence"] = False
-    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
-    assert "ALL CHECKS PASSED" in out.content and ctx.verified_code == design
 
 
 def test_edit_file_tolerates_whitespace_differences(tmp_path, task):
@@ -128,7 +124,7 @@ def test_edit_file_tolerates_whitespace_differences(tmp_path, task):
 
 @needs_eda
 def test_simulate_warns_on_silent_runs(tmp_path, task):
-    """testbench 没有时钟发生器：事件队列耗尽、没有 $finish，必须明确告诉模型（v3b 的失败模式）。"""
+    """testbench 没有时钟发生器：事件队列耗尽、没有 $finish，必须明确告诉模型（devlog #14）。"""
     reg, ctx = default_registry(), _ctx(tmp_path, task)
     reg.call(ctx, "write_file", json.dumps({"path": "TopModule.sv", "content": GOOD}))
     reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": TB.replace("always #5 clk = ~clk;", "")}))
@@ -142,25 +138,3 @@ def test_simulate_warns_on_silent_runs(tmp_path, task):
     reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": TB}))
     out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
     assert "WARNING" not in out.content and "ALL CHECKS PASSED" in out.content
-
-
-@needs_eda
-def test_diff_tb_combinational_and_reset(tmp_path):
-    """通用对拍 testbench：组合电路、低有效复位口、宽总线都能编译运行。"""
-    from rtlagent.agent.crosscheck import MODEL_TOP, make_diff_tb
-    from rtlagent.env import sim
-
-    ports = {"a": ("input", 40), "b": ("input", 1), "y": ("output", 40)}
-    (tmp_path / "m.sv").write_text(f"module {MODEL_TOP}(input [39:0] a, input b, output [39:0] y); assign y = b ? a : ~a; endmodule")
-    (tmp_path / "d.sv").write_text("module TopModule(input [39:0] a, input b, output [39:0] y); assign y = a; endmodule")
-    (tmp_path / "tb.sv").write_text(make_diff_tb(ports, "TopModule", cycles=50))
-    r = sim.compile_and_run([tmp_path / "m.sv", tmp_path / "d.sv", tmp_path / "tb.sv"], "crosscheck_tb", tmp_path, vcd=False)
-    assert r.compile_ok and "CROSSCHECK checks=50" in r.stdout and "DIFF t=" in r.stdout
-
-    ports = {"clk": ("input", 1), "resetn": ("input", 1), "q": ("output", 4)}
-    body = "always @(posedge clk) if (!resetn) q <= 0; else q <= q + 1;"
-    (tmp_path / "m.sv").write_text(f"module {MODEL_TOP}(input clk, input resetn, output reg [3:0] q); {body} endmodule")
-    (tmp_path / "d.sv").write_text(f"module TopModule(input clk, input resetn, output reg [3:0] q); {body} endmodule")
-    (tmp_path / "tb.sv").write_text(make_diff_tb(ports, "TopModule", cycles=50))
-    r = sim.compile_and_run([tmp_path / "m.sv", tmp_path / "d.sv", tmp_path / "tb.sv"], "crosscheck_tb", tmp_path, vcd=False)
-    assert "CROSSCHECK checks=50 diffs=0" in r.stdout

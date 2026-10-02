@@ -40,7 +40,7 @@ src/rtlagent/
 ├── memory/       记忆接口（D4 实现错误经验库）
 ├── session/      JSONL 轨迹记录
 ├── evaluate.py   评测：single / agent 两种模式，pass@k、失败分布
-└── cli.py        doctor / solve / eval
+└── cli.py        doctor / solve / eval / regrade
 ```
 
 ## 3. 执行环境 RTLEnv
@@ -92,6 +92,9 @@ PPA（仅功能全过时）                        → +0.3 × [0.5·min(1, ref_
 
 ### 4.1 主循环（`agent/loop.py`）
 
+system prompt 要求**测试先行**：先根据规格写 `spec_trace.md`（每个输出是组合还是寄存器、逐周期期望表），
+再写 testbench 的参考模型，最后才写设计，避免参考模型照抄设计（devlog #13）。
+
 ```
 messages = [system, user(spec + 记忆)]
 for turn in 1..max_turns:
@@ -109,9 +112,9 @@ for turn in 1..max_turns:
 
 | 工具 | 返回给模型的内容 |
 |---|---|
-| read/write/edit_file, list_files | 路径限制在工作目录内；`edit_file` 要求唯一匹配 |
+| read/write/edit_file, list_files | 路径限制在工作目录内；`edit_file` 要求唯一匹配（精确匹配失败时忽略空白再找一次） |
 | `lint` | iverilog 语法错误 → verilator 错误/警告，结构化且限制条数 |
-| `simulate` | agent **自己写的** testbench；日志压缩成关键行加头尾 |
+| `simulate` | agent **自己写的** testbench；日志压缩成关键行加头尾。testbench 读设计内部信号时自测不算通过；没跑到 `$finish` 或没有汇总行时明确告警 |
 | `inspect_wave` | 按信号名和时间窗口查询 VCD，不把整个波形塞进上下文 |
 | `synthesize` | 门数、逻辑深度、单元类型分布，并对推断出的 latch 告警 |
 | `submit` | 用隐藏 testbench 判分，任务结束 |
@@ -142,7 +145,7 @@ for turn in 1..max_turns:
 - `--mode agent`：完整 agent。
 - 指标：pass@k（Chen et al. 无偏估计）、平均 reward、失败分布、停止原因、平均轮数、token 数。
 - 每次运行保存在 `runs/<name>/`：`config.json`、`results.jsonl`、`summary.json`、`trajectories/`、`workspaces/`。
-- 消融开关：`--no-elide`（关闭折叠）、`--no-synth`，记忆开关在 D4 加。
+- 消融开关：`--no-elide`（关闭旧工具输出折叠）、`--no-fold`（关闭旧版本代码折叠）、`--no-synth`，记忆开关在 D4 加。
 
 ## 8. 路线图
 
