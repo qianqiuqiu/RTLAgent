@@ -28,10 +28,8 @@ class SimResult:
 def compile_and_run(sources: list[Path], top: str, workdir: Path, timeout: float = 30, vcd: bool = True) -> SimResult:
     srcs = [str(s) for s in sources]
     c = run(["iverilog", *IVERILOG_FLAGS, "-s", top, "-o", "sim.vvp", *srcs], cwd=workdir, timeout=60)
-    diags = parse_iverilog(c.output)
+    diags = parse_iverilog(c.output, c.returncode)
     if c.returncode != 0:
-        if not any(d.severity == "error" for d in diags):
-            diags.append(Diagnostic("error", c.output.strip()[-500:] or "iverilog failed"))
         return SimResult(False, diags)
     r = run(["vvp", "-n", "sim.vvp"] + ([] if vcd else ["-none"]), cwd=workdir, timeout=timeout)
     # 只把"进程被杀"视为超时。testbench 自带的 TIMEOUT（仿真到 1e6 ps 上限）在若干题上

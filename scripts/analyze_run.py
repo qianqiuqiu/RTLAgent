@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -18,6 +19,12 @@ def short_error(err: str) -> str:
     # "BadRequestError: Error code: 400 - {...'message': 'xxx'...}" -> 错误类型 + 状态码
     head = err.split(" - ", 1)[0]
     return head[:120]
+
+
+def signature(msg: str) -> str:
+    """把具体信号名、位宽等替换掉，便于按"错误类型"聚类。"""
+    msg = re.sub(r"'[^']*'|`[^']*'", "'X'", msg)
+    return re.sub(r"\d+", "N", msg)[:100]
 
 
 def main() -> None:
@@ -72,6 +79,13 @@ def main() -> None:
             print(f"  {r['task_id']}{trunc}: {extra}")
         if len(rs) > args.show:
             print(f"  ... {len(rs) - args.show} more")
+        if f in ("syntax_error", "elab_error"):
+            sigs = Counter(
+                signature(((r.get("result") or {}).get("diagnostics") or [{"message": "?"}])[0]["message"]) for r in rs
+            )
+            print("  by error type:")
+            for sig, n in sigs.most_common():
+                print(f"    {n:3d}  {sig}")
 
 
 if __name__ == "__main__":

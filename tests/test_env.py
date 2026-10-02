@@ -46,3 +46,19 @@ def test_worse_area_gets_lower_ppa_reward(task):
     )
     assert bloated.functional_pass
     assert bloated.reward <= good.reward
+
+
+def test_iverilog_sorry_is_not_a_syntax_error(tmp_path):
+    """回归测试：iverilog 对 always_comb 里的常量位选择会打印 "sorry:"，但编译成功（返回码 0）。"""
+    from rtlagent.env import lint
+
+    f = tmp_path / "d.sv"
+    f.write_text(
+        "module TopModule(input [7:0] in, output reg [2:0] pos);\n"
+        "  always_comb begin pos = 0; if (in[0]) pos = 3'd0; else if (in[1]) pos = 3'd1; end\n"
+        "endmodule\n"
+    )
+    diags = lint.syntax_check(f)
+    assert not [d for d in diags if d.severity == "error"]
+    f.write_text("module TopModule(input a, output b); assign b = ; endmodule\n")
+    assert [d for d in lint.syntax_check(f) if d.severity == "error"]

@@ -157,3 +157,39 @@ def test_retryable_classification():
 
     assert _retryable(TimeoutError()) and _retryable(E(429)) and _retryable(E(503))
     assert not _retryable(E(400)) and not _retryable(E(401))
+
+
+def test_regrade_rescores_saved_outputs(tmp_path):
+    """先用一个"坏环境"判分，再 regrade，结果应该被修正，而且不调用模型。"""
+    import json
+
+    from rtlagent.env import missing_tools
+    from rtlagent.evaluate import EvalConfig, evaluate, regrade
+    from rtlagent.llm.client import LLMResponse, UsageStats
+    from rtlagent.tasks import load_tasks
+
+    if missing_tools():
+        import pytest
+
+        pytest.skip("missing EDA tools")
+    tasks = load_tasks(limit=3)
+    answers = {t.spec.strip(): t.ref_path.read_text().replace("RefModule", "TopModule") for t in tasks}
+
+    class Oracle:
+        usage = UsageStats()
+
+        def chat(self, messages, tools=None):
+            spec = next(s for s in answers if s in messages[0]["content"])
+            return LLMResponse(f"```verilog\n{answers[spec]}\n```", [], "stop", 1, 1)
+
+    evaluate(Oracle, tasks, tmp_path, EvalConfig(mode="single", workers=1, with_synth=False))
+    # 模拟"当时环境有 bug、判错了"
+    path = tmp_path / "results.jsonl"
+    rows = [json.loads(ln) for ln in path.read_text().splitlines()]
+    for r in rows:
+        r.update(failure="syntax_error", functional_pass=False, reward=0.0)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    summary, changes = regrade(tmp_path, with_synth=False)
+    assert len(changes) == 3 and summary["pass@1"] == 1.0 and summary["regraded"]
+    assert (tmp_path / "results.before_regrade.jsonl").exists()

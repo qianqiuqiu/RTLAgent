@@ -184,3 +184,69 @@ def summarize(rows: list[dict], n_samples: int) -> dict:
         "mean_completion_tokens": round(sum(r.get("completion_tokens") or 0 for r in rows) / n),
         "truncated_outputs": sum(r.get("finish_reason") == "length" for r in rows),
     }
+
+
+def _submitted_code(out_dir: Path, row: dict) -> str | None:
+    """从轨迹里取出当时被判分的代码：single 模式取模型回复，agent 模式取提交的文件。"""
+    tag = f"{row['task_id']}__s{row['sample']}"
+    traj = out_dir / "trajectories" / f"{tag}.jsonl"
+    if not traj.exists():
+        return None
+    events = [json.loads(ln) for ln in traj.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if row.get("mode") == "single":
+        replies = [e["message"] for e in events if e["event"] == "message" and e["message"]["role"] == "assistant"]
+        return extract_code(replies[-1].get("content") or "") if replies else None
+    path = "TopModule.sv"
+    for e in events:
+        if e["event"] == "tool" and e.get("name") == "submit":
+            try:
+                path = json.loads(e.get("arguments") or "{}").get("path", path)
+            except ValueError:
+                pass
+    f = out_dir / "workspaces" / tag / path
+    return f.read_text() if f.is_file() else None
+
+
+def regrade(out_dir: Path, with_synth: bool = True, workers: int = 4) -> tuple[dict, list[tuple[str, str, str]]]:
+    """用当前的环境重新判分已有的模型输出，不调用模型。环境修 bug 后用它更新历史结果。"""
+    from .tasks import load_tasks
+
+    results_path = out_dir / "results.jsonl"
+    rows = [json.loads(ln) for ln in results_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    tasks = {t.id: t for t in load_tasks(ids=sorted({r["task_id"] for r in rows}))}
+
+    def one(row: dict) -> dict:
+        if row.get("stop_reason") in INFRA_STOP_REASONS or row["task_id"] not in tasks:
+            return row
+        code = _submitted_code(out_dir, row)
+        if code is None:
+            return row
+        res = RTLEnv(tasks[row["task_id"]], with_synth=with_synth).step(code)
+        new = dict(row, result=res.to_dict())
+        new["failure"] = res.failure.value
+        new["functional_pass"] = res.functional_pass
+        new["reward"] = res.reward
+        return new
+
+    with ThreadPoolExecutor(workers) as ex:
+        new_rows = list(ex.map(one, rows))
+    changes = [
+        (f"{o['task_id']}__s{o['sample']}", o["failure"], n["failure"])
+        for o, n in zip(rows, new_rows)
+        if o["failure"] != n["failure"]
+    ]
+    backup = out_dir / "results.before_regrade.jsonl"
+    if not backup.exists():
+        backup.write_text(results_path.read_text(encoding="utf-8"), encoding="utf-8")
+    results_path.write_text("".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in new_rows))
+    n_samples = max((r["sample"] for r in new_rows), default=0) + 1
+    summary = summarize(new_rows, n_samples)
+    old_path = out_dir / "summary.json"
+    if old_path.exists():  # 保留原始 token 用量
+        old = json.loads(old_path.read_text())
+        for k in ("usage", "cost_cny"):
+            if k in old:
+                summary[k] = old[k]
+    summary["regraded"] = True
+    old_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    return summary, changes

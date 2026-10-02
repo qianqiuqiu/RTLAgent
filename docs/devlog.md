@@ -92,3 +92,16 @@ qwen3.8-flash，155 题：pass@1 = 74.2%，但其中 20 题是 API 调用失败�
 另一个观察：补跑这 18 道平均每道 16k 输出 token，超过了 max_tokens=8192，但没有一道被截断
 （finish_reason 都不是 length）。说明在这个服务上 max_tokens 很可能不限制思考部分，
 思考长度要用别的参数控制（待在控制台文档里确认）。
+
+### 10. 判分环境的 bug：把 iverilog 的 "sorry" 警告当成了语法错误
+分析 baseline 的 16 个 syntax_error 时，3 个的报错是
+`sorry: constant selects in always_* processes are not fully supported (...sensitive to all bits...)`。
+在 iverilog 12 和 14 上复现：返回码都是 0，编译成功，这只是“敏感列表会包含所有位”的提示。
+而解析器把所有 `sorry:` 一律判成错误，这几道题可能本来就是对的。
+环境自检没发现它，因为参考实现恰好都没触发这条提示。
+→ 改为以返回码为准：返回码 0 时所有输出都是警告；非 0 时 error 和 sorry 才算错误。
+→ 新增 `rtlagent regrade RUN`：模型输出都保存在轨迹里，判分是确定性的，修好环境后直接重新判分，
+  不需要重新调用模型（零成本）。原结果备份为 results.before_regrade.jsonl。
+→ 教训：(1) 用参考答案做自检只能证明“不会误杀正确答案”的一部分，覆盖不了参考答案没用到的写法；
+  (2) 把“生成”和“判分”解耦，保存原始输出，环境修 bug 后历史实验可以免费重算。
+  对 RL 同样关键：奖励函数有 bug 时，已采样的轨迹可以重新打分。

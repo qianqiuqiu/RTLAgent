@@ -20,7 +20,7 @@ from .agent import Agent, AgentConfig
 from .context import ContextConfig, ContextManager
 from .env import RTLEnv, missing_tools
 from .env.toolchain import OPTIONAL_TOOLS
-from .evaluate import EvalConfig, evaluate
+from .evaluate import EvalConfig, evaluate, regrade
 from .llm import LLMClient, LLMConfig
 from .session import Recorder
 from .tasks import load_tasks
@@ -169,6 +169,18 @@ def cmd_eval(args) -> int:
     return 0
 
 
+def cmd_regrade(args) -> int:
+    out = RUNS_DIR / args.run
+    if not (out / "results.jsonl").exists():
+        raise FileNotFoundError(f"{out / 'results.jsonl'} not found")
+    summary, changes = regrade(out, with_synth=not args.no_synth, workers=args.j)
+    for tag, old, new in changes:
+        print(f"  {tag}: {old} -> {new}")
+    print(f"{len(changes)} samples changed (backup: {out / 'results.before_regrade.jsonl'})")
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _load_dotenv()
     p = argparse.ArgumentParser(prog="rtlagent")
@@ -197,9 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     llm_args(sp)
 
+    sp = sub.add_parser("regrade", help="re-score saved model outputs with the current env (no LLM calls)")
+    sp.add_argument("run")
+    sp.add_argument("-j", type=int, default=4)
+    sp.add_argument("--no-synth", action="store_true")
+
     args = p.parse_args(argv)
     try:
-        return {"doctor": cmd_doctor, "solve": cmd_solve, "eval": cmd_eval}[args.cmd](args)
+        return {"doctor": cmd_doctor, "solve": cmd_solve, "eval": cmd_eval, "regrade": cmd_regrade}[args.cmd](args)
     except (FileNotFoundError, FileExistsError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
