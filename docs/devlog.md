@@ -47,3 +47,20 @@ DUT 写 `assign out = tb.out_ref;` 就能直接读到参考答案，iverilog 是
 ### 4. 测试里的假 LLM 存了消息引用
 主循环会在同一个 list 上继续追加消息，假模型记录的“第 n 轮看到的消息”就被后面的内容覆盖了。
 → 存快照。真实客户端没问题（请求会立即序列化），但如果以后做异步或缓存要注意这一点。
+
+## D2
+
+### 5. 换到 Mac 后自检 155 题全部 elab_error：iverilog 版本差异
+本地 Homebrew 装的 iverilog 比云端的 12.0 新，自检全部报
+`Unable to bind wire/reg/memory 'tb_mismatch' in 'tb'`。
+原因是 VerilogEval 的 testbench 在 `$dumpvars(...)` 里引用了 `tb_mismatch`，而这个 wire 在后面才声明。
+iverilog 12 容忍这种前向引用，更新的版本直接报错（官方 README 也要求 iverilog 12）。
+→ 仿真前把 testbench 复制一份，从 `$dumpvars` 里去掉 `tb_mismatch`（只影响 VCD 记录哪些信号，不影响判分）。
+  在云端从源码编译 iverilog 14.0-devel，复现了同样的报错，修复后 155/155 通过。
+→ 教训：评测环境的工具版本本身就是实验条件。环境自检要在每台新机器上先跑一遍，
+  Docker 镜像要固定工具版本。
+
+### 6. 没有 sv2v 时的兜底
+Mac 上 sv2v 不好装。没有 sv2v 时，退回轻量改写（`always_comb` → `always @*`），
+这样 yosys 能正常推断 latch 而不是报错。去掉 sv2v 跑自检仍然是 155/155，只有 2 道用了枚举类型转换的题
+抽不出端口（会自动跳过接口检查，不会误判）。

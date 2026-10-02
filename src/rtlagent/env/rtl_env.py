@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -15,6 +16,16 @@ from ..tasks import Task
 from . import interface, lint, sim, synth
 from .reward import RewardConfig, compute_reward
 from .types import PPA, Diagnostic, FailureType, StepResult
+
+
+_DUMPVARS_RE = re.compile(r"^(\s*\$dumpvars\(.*?)\btb_mismatch\s*,\s*", re.M)
+
+
+def patch_testbench(text: str) -> str:
+    """VerilogEval 的 testbench 在 $dumpvars 里引用了尚未声明的 tb_mismatch。
+    iverilog 12 能容忍这种前向引用，更新的版本（如 Homebrew 的 13.x）会直接报 elaboration 错误。
+    这一行只影响 VCD 记录哪些信号，去掉它不影响判分。"""
+    return _DUMPVARS_RE.sub(r"\1", text)
 
 
 class RTLEnv:
@@ -107,7 +118,9 @@ class RTLEnv:
         # 3. 功能对拍：DUT + 官方 testbench + 参考实现
         sim_dir = tmp / "sim"
         sim_dir.mkdir()
-        r = sim.compile_and_run([dut, t.test_path, t.ref_path], t.tb_top, sim_dir, timeout=self.sim_timeout)
+        tb = sim_dir / t.test_path.name  # 保留原文件名，报错信息里的文件名不变
+        tb.write_text(patch_testbench(t.test_path.read_text()))
+        r = sim.compile_and_run([dut, tb, t.ref_path], t.tb_top, sim_dir, timeout=self.sim_timeout)
         if not r.compile_ok:
             return StepResult(
                 FailureType.ELAB_ERROR,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -39,13 +40,18 @@ def missing_tools() -> list[str]:
 def to_verilog(src: Path, timeout: float = 30) -> Path:
     """yosys 对 SystemVerilog 支持有限（如 enum 类型转换），先用 sv2v 转成 Verilog-2005。
 
-    sv2v 不可用或转换失败时退回原文件，让 yosys 直接 read_verilog -sv。
+    没有 sv2v 或转换失败时退回轻量改写：always_comb 换成 always @*。否则 yosys 遇到
+    always_comb 中不完整的 case 会直接报 "Latch inferred" 错误，而不是推断出 latch。
     """
-    if shutil.which("sv2v") is None:
-        return src
     out = src.with_suffix(".sv2v.v")
-    r = run(["sv2v", src.name], cwd=src.parent, timeout=timeout)
-    if r.returncode != 0:
+    if shutil.which("sv2v") is not None:
+        r = run(["sv2v", src.name], cwd=src.parent, timeout=timeout)
+        if r.returncode == 0:
+            out.write_text(r.stdout)
+            return out
+    text = src.read_text()
+    patched = re.sub(r"\balways_comb\b", "always @*", text)
+    if patched == text:
         return src
-    out.write_text(r.stdout)
+    out.write_text(patched)
     return out
