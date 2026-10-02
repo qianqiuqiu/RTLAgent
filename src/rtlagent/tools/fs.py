@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 
@@ -32,7 +34,16 @@ def edit_file(ctx: ToolContext, path: str, old: str, new: str) -> ToolResult:
     text = p.read_text()
     count = text.count(old)
     if count == 0:
-        raise ToolError("`old` not found in file; read the file and copy the exact text")
+        # 模型常把缩进/换行抄错（v3b 一条轨迹 19 次 edit 失败 11 次）：忽略空白差异，唯一匹配时照样替换
+        tokens = old.split()
+        hits = list(re.finditer(r"\s+".join(map(re.escape, tokens)), text)) if tokens else []
+        if len(hits) != 1:
+            raise ToolError("`old` not found in file (even ignoring whitespace); read the file and copy the exact text, "
+                            "or rewrite the file with write_file")
+        m = hits[0]
+        p.write_text(text[: m.start()] + new + text[m.end():])
+        return ToolResult(f"edited {path} (matched ignoring whitespace differences)",
+                          data={"path": path, "old": m.group(0), "new": new, "fuzzy": True})
     if count > 1:
         raise ToolError(f"`old` matches {count} places; include more surrounding context to make it unique")
     p.write_text(text.replace(old, new, 1))

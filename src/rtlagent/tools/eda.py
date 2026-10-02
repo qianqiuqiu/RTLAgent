@@ -102,6 +102,16 @@ def simulate(ctx: ToolContext, files: list[str], top: str = "tb", timeout: int =
             f"SIMULATION TIMED OUT after {timeout}s (missing $finish? combinational loop? clock never stops?)."
         )
     parts.append("simulation output:\n" + (compress_log(r.stdout.strip()) or "(no output)"))
+    # 静默失败：没有 $finish 说明事件队列空了（常见：testbench 没有时钟发生器），没有汇总行说明什么都没检查。
+    # v3b 里有两条轨迹各花了约 18 轮盯着只有一行 "VCD info" 的输出（devlog #13）
+    if not r.timed_out and "$finish called" not in r.stdout:
+        parts.append(
+            "WARNING: the simulation stopped without reaching $finish because no events were left to run. Usually "
+            "the testbench has no clock generator (e.g. `always #5 clk = ~clk;`) or waits for an event that never "
+            "happens. The output above is everything it printed."
+        )
+    elif not r.timed_out and not re.search(r"^\s*Mismatches:\s*\d+", r.stdout, re.M):
+        parts.append("WARNING: the testbench never printed a `Mismatches: <n>` summary line, so this run verified nothing.")
     # 自测通过：按约定输出了 "Mismatches: 0" 且没有失败行。给设计做快照，并提示可以提交
     passed = (
         not r.timed_out

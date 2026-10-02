@@ -209,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--no-synth", action="store_true")
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")
-    sp.add_argument("--prompt", choices=["v2", "v3"], default="v3", help="agent system prompt variant")
+    sp.add_argument("--prompt", choices=["v2", "v3", "v4"], default="v4", help="agent system prompt variant")
     sp.add_argument("--no-tb-check", action="store_true",
                     help="ablation: count self-tests as verified even if the testbench reads DUT internals")
     llm_args(sp)

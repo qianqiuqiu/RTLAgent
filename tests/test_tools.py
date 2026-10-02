@@ -112,3 +112,33 @@ def test_simulate_does_not_snapshot_self_confirming_testbench(tmp_path, task):
     ctx.extra["check_tb_independence"] = False
     out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
     assert "ALL CHECKS PASSED" in out.content and ctx.verified_code == design
+
+
+def test_edit_file_tolerates_whitespace_differences(tmp_path, task):
+    reg, ctx = default_registry(), _ctx(tmp_path, task)
+    reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": "    reset = 1;\n    #2 reset = 0;\n"}))
+    r = reg.call(ctx, "edit_file", json.dumps({"path": "tb.sv", "old": "  reset = 1;  #2 reset = 0;", "new": "reset = 1; repeat (2) @(posedge clk); reset = 0;"}))
+    assert not r.is_error and "ignoring whitespace" in r.content
+    assert (tmp_path / "tb.sv").read_text() == "    reset = 1; repeat (2) @(posedge clk); reset = 0;\n"
+    # 忽略空白后仍然多处匹配 / 找不到：报错
+    reg.call(ctx, "write_file", json.dumps({"path": "a.sv", "content": "a  b\na b\n"}))
+    assert reg.call(ctx, "edit_file", json.dumps({"path": "a.sv", "old": "a\tb", "new": "c"})).is_error
+    assert reg.call(ctx, "edit_file", json.dumps({"path": "a.sv", "old": "zzz", "new": "c"})).is_error
+
+
+@needs_eda
+def test_simulate_warns_on_silent_runs(tmp_path, task):
+    """testbench 没有时钟发生器：事件队列耗尽、没有 $finish，必须明确告诉模型（v3b 的失败模式）。"""
+    reg, ctx = default_registry(), _ctx(tmp_path, task)
+    reg.call(ctx, "write_file", json.dumps({"path": "TopModule.sv", "content": GOOD}))
+    reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": TB.replace("always #5 clk = ~clk;", "")}))
+    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
+    assert "without reaching $finish" in out.content and "clock generator" in out.content
+    assert ctx.verified_code is None
+    no_summary = TB.replace('$display("Mismatches: %0d", errs);', "")
+    reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": no_summary}))
+    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
+    assert "never printed a `Mismatches: <n>`" in out.content
+    reg.call(ctx, "write_file", json.dumps({"path": "tb.sv", "content": TB}))
+    out = reg.call(ctx, "simulate", '{"files": ["TopModule.sv", "tb.sv"]}')
+    assert "WARNING" not in out.content and "ALL CHECKS PASSED" in out.content
