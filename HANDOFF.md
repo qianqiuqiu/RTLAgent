@@ -23,7 +23,7 @@
   ```bash
   git pull
   uv run rtlagent doctor            # 最后一行要是 ping: OK
-  uv run pytest -q                  # 当前 34 个测试全过
+  uv run pytest -q                  # 当前 40 个测试全过
   ```
 
 ## 3. 当前结果（截至交接时）
@@ -37,6 +37,7 @@
 
 | `agent_v4_p0` | agent v4，P0 开发集 4 题 × 2 | **7/8**（v2 同批 3/8） | prompt 113k |
 | `agent_v4_heldout` / `_heldout2` | agent v4，两个留出集各 15 题 | 9/15、9/15（v2 / v5 成对比较也都是 9/15） | prompt 约 110k |
+| `agent_v4cc_heldout` / `_heldout2` | v4 + 独立参考模型对拍 | 9/15、10/15 | prompt 约 145k |
 
 2026-10-02 这一轮的细节见 devlog #13～#16 和末尾的“本轮小结”。
 
@@ -80,8 +81,9 @@ uv run python scripts/show_traj.py agent_v3 Prob045          # 加 --full 看工
 
 ### P0：自测“自我确认”——agent 改 testbench 去迎合错误的设计
 **状态（2026-10-02）**：“改期望值迎合设计”已消除（测试先行 prompt v3+，见 devlog #13～#16），
-但留出集通过率没变：剩下的是设计和测试共享同一遍误读。剩下可做的是下面第三个办法（独立参考模型），
-直接在两个留出集（30 题）上和 v4 成对比较。以下是原始描述。
+但留出集通过率没变：剩下的是设计和测试共享同一遍误读。第三个办法（独立参考模型，`--cross-check`）也已试过：
+30 道留出题 19/30 vs 18/30，逐条归因没有带来真实修复（devlog #17）。P0 告一段落，建议转向 P2 或让读规格这一步开思考。
+以下是原始描述。
 
 **最重要的发现。** Prob045 规格写的是 “set to 1 **the cycle after** the transition”，即输出应该是寄存器输出、晚一拍。
 agent 两次都写成了组合逻辑（早一拍）。testbench 报不匹配时，agent 判断“testbench 错了”，就把**期望值改成和设计一致**。
