@@ -27,15 +27,32 @@ from .tasks.verilog_eval import DEFAULT_ROOT
 RUNS_DIR = Path("runs")
 
 
+_ENV_SOURCE: dict[str, str] = {}
+
+
 def _load_dotenv() -> None:
+    """读取 .env。已在 shell 中 export 的变量优先（与 python-dotenv 一致），doctor 会显示来源。"""
     env = Path(".env")
     if not env.exists():
         return
     for line in env.read_text().splitlines():
         line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):]
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            k, v = k.strip(), v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]  # 去掉引号：DASHSCOPE_API_KEY="sk-xxx"
+            if k in os.environ:
+                _ENV_SOURCE[k] = "shell (overrides .env)"
+            else:
+                os.environ[k] = v
+                _ENV_SOURCE[k] = ".env"
+
+
+def _mask(key: str) -> str:
+    return f"{key[:5]}...{key[-4:]} (len {len(key)})" if len(key) > 12 else f"(len {len(key)})"
 
 
 def _llm_cfg(args) -> LLMConfig:
@@ -58,8 +75,29 @@ def cmd_doctor(args) -> int:
     print(f"VerilogEval: {'OK (' + str(len(load_tasks())) + ' tasks)' if has_data else 'missing -> scripts/fetch_verilog_eval.sh'}")
     ok &= has_data
     cfg = LLMConfig()
-    has_key = bool(os.environ.get(cfg.api_key_env))
-    print(f"LLM: model={cfg.model} base_url={cfg.base_url} api_key={'set' if has_key else 'NOT SET (' + cfg.api_key_env + ')'}")
+    key = os.environ.get(cfg.api_key_env, "")
+    src = _ENV_SOURCE.get(cfg.api_key_env, "shell")
+    print(f"LLM: model={cfg.model} base_url={cfg.base_url}")
+    if not key:
+        print(f"  api_key: NOT SET ({cfg.api_key_env})")
+        return 1
+    print(f"  api_key: {_mask(key)} from {src}")
+    if key != key.strip() or any(c in key for c in "\"' "):
+        print("  WARNING: key contains quotes or spaces")
+    # 发一个极小的请求，确认 key / base_url / 模型名都可用
+    try:
+        r = LLMClient(LLMConfig(max_tokens=8, max_retries=0)).chat([{"role": "user", "content": "ping"}])
+        print(f"  ping: OK ({r.prompt_tokens}+{r.completion_tokens} tokens)")
+    except Exception as e:
+        print(f"  ping: FAILED {type(e).__name__}: {str(e)[:300]}")
+        if "401" in str(e) or "api_key" in str(e).lower():
+            print("  hint: check the key; international (Singapore) accounts need "
+                  "RTLAGENT_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+        elif "Connection" in type(e).__name__ or "Timeout" in type(e).__name__:
+            print("  hint: network/proxy problem; for a local SOCKS/HTTP proxy try NO_PROXY=dashscope.aliyuncs.com")
+        elif "model" in str(e).lower():
+            print("  hint: model name may be unavailable for your account; set RTLAGENT_MODEL")
+        ok = False
     return 0 if ok else 1
 
 

@@ -67,3 +67,39 @@ def test_evaluate_single_mode_end_to_end(tmp_path):
     assert summary["pass@1"] == 1.0 and summary["tasks"] == 4
     rows = [json.loads(ln) for ln in (tmp_path / "results.jsonl").read_text().splitlines()]
     assert len(rows) == 8 and len(list((tmp_path / "trajectories").iterdir())) == 8
+
+
+def test_dotenv_strips_quotes(tmp_path, monkeypatch):
+    import os
+
+    from rtlagent import cli
+
+    (tmp_path / ".env").write_text("DASHSCOPE_API_KEY=\"sk-abc\"\nexport RTLAGENT_MODEL='qwen-x'\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    monkeypatch.delenv("RTLAGENT_MODEL", raising=False)
+    cli._load_dotenv()
+    assert os.environ["DASHSCOPE_API_KEY"] == "sk-abc"
+    assert os.environ["RTLAGENT_MODEL"] == "qwen-x"
+
+
+def test_evaluate_aborts_on_auth_error(tmp_path):
+    from rtlagent.evaluate import EvalConfig, evaluate
+    from rtlagent.llm.client import UsageStats
+    from rtlagent.tasks import load_tasks
+
+    class AuthenticationError(Exception):
+        pass
+
+    class BadKey:
+        usage = UsageStats()
+        calls = 0
+
+        def chat(self, messages, tools=None):
+            BadKey.calls += 1
+            raise AuthenticationError("401 invalid_api_key")
+
+    tasks = load_tasks(limit=10)
+    s = evaluate(BadKey, tasks, tmp_path, EvalConfig(mode="single", workers=1, with_synth=False))
+    assert BadKey.calls == 1
+    assert s["stop_reasons"]["aborted"] == 9

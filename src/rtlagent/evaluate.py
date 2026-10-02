@@ -33,6 +33,9 @@ def extract_code(text: str, top: str = "TopModule") -> str:
     return text or ""
 
 
+_FATAL_ERRORS = ("AuthenticationError", "PermissionDeniedError", "NotFoundError")
+
+
 def pass_at_k(n: int, c: int, k: int) -> float:
     """无偏估计 (Chen et al., 2021)。"""
     if n - c < k:
@@ -77,10 +80,14 @@ def evaluate(
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.jsonl"
     lock = threading.Lock()
+    abort = threading.Event()  # 鉴权/配置类错误不会自愈，第一次出现就停掉后续任务，避免空跑
     llm = make_llm()  # 客户端线程安全，共享即可
 
     def job(task: Task, sample: int) -> dict:
         tag = f"{task.id}__s{sample}"
+        if abort.is_set():
+            return {"task_id": task.id, "sample": sample, "mode": cfg.mode, "stop_reason": "aborted",
+                    "failure": "no_result", "functional_pass": False, "reward": 0.0}
         env = RTLEnv(task, with_synth=cfg.with_synth)
         rec = Recorder(out_dir / "trajectories" / f"{tag}.jsonl")
         try:
@@ -107,6 +114,11 @@ def evaluate(
             with open(results_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
             print(f"[{row['failure']:>18}] {tag}  reward={row['reward']:.2f}  turns={row.get('turns')}", flush=True)
+            if row.get("error"):
+                print(f"    error: {row['error'][:300]}", flush=True)
+        if any(k in (row.get("error") or "") for k in _FATAL_ERRORS) and not abort.is_set():
+            abort.set()
+            print("fatal API error, aborting remaining tasks (run `rtlagent doctor`)", flush=True)
         return row
 
     jobs = [(t, s) for t in tasks for s in range(cfg.samples)]
