@@ -23,7 +23,7 @@
   ```bash
   git pull
   uv run rtlagent doctor            # 最后一行要是 ping: OK
-  uv run pytest -q                  # 当前 29 个测试全过
+  uv run pytest -q                  # 当前 34 个测试全过
   ```
 
 ## 3. 当前结果（截至交接时）
@@ -34,6 +34,11 @@
 | `single_nothink` | 单次生成，不思考，155 题 | **pass@1 = 67.7%**（105/155） | 输出 671 |
 | `agent_try` | agent v1，不思考，single_nothink 失败题的前 3 道 | 1/3 | prompt 72.7k |
 | `agent_v2` | agent v2（快照、预算提醒、testbench 时序规范、折叠旧版本） | 1/3 | prompt 41.5k（**-43%**） |
+
+| `agent_v4_p0` | agent v4，P0 开发集 4 题 × 2 | **7/8**（v2 同批 3/8） | prompt 113k |
+| `agent_v4_heldout` / `_heldout2` | agent v4，两个留出集各 15 题 | 9/15、9/15（v2 / v5 成对比较也都是 9/15） | prompt 约 110k |
+
+2026-10-02 这一轮的细节见 devlog #13～#16 和末尾的“本轮小结”。
 
 agent 的 3 道题：Prob034_dff8、Prob039_always_if、Prob045_edgedetect2。**3 道题只能看方向，不能下结论。**
 
@@ -74,7 +79,11 @@ uv run python scripts/show_traj.py agent_v3 Prob045          # 加 --full 看工
 ## 6. 下一步（按优先级）
 
 ### P0：自测“自我确认”——agent 改 testbench 去迎合错误的设计
-**最重要的发现，还没修。** Prob045 规格写的是 “set to 1 **the cycle after** the transition”，即输出应该是寄存器输出、晚一拍。
+**状态（2026-10-02）**：“改期望值迎合设计”已消除（测试先行 prompt v3+，见 devlog #13～#16），
+但留出集通过率没变：剩下的是设计和测试共享同一遍误读。剩下可做的是下面第三个办法（独立参考模型），
+直接在两个留出集（30 题）上和 v4 成对比较。以下是原始描述。
+
+**最重要的发现。** Prob045 规格写的是 “set to 1 **the cycle after** the transition”，即输出应该是寄存器输出、晚一拍。
 agent 两次都写成了组合逻辑（早一拍）。testbench 报不匹配时，agent 判断“testbench 错了”，就把**期望值改成和设计一致**。
 设计和测试由同一个模型、基于同一个误解写出来，“自测通过”就不能说明设计是对的。
 （v2 的第 9 轮：“The waveform shows the DUT is correct ... My testbench model was wrong”。）
