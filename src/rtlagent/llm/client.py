@@ -25,6 +25,9 @@ class LLMConfig:
     max_tokens: int = field(default_factory=lambda: int(os.environ.get("RTLAGENT_MAX_TOKENS", "8192")))
     timeout: float = field(default_factory=lambda: float(os.environ.get("RTLAGENT_TIMEOUT", "300")))
     max_retries: int = 5
+    max_timeout_retries: int = 1  # 超时重试代价很高（整段重新生成），单独限制次数
+    # 流式请求：思考模型生成很久时，只要还在出 token 就不会触发读超时
+    stream: bool = field(default_factory=lambda: os.environ.get("RTLAGENT_STREAM", "1") not in ("0", "false"))
     # 例如 {"enable_thinking": False}；也可用环境变量 RTLAGENT_ENABLE_THINKING=0/1 设置
     extra_body: dict[str, Any] = field(default_factory=lambda: _thinking_from_env())
     # 单价（元 / 百万 token），以百炼控制台为准；不填则只统计 token
@@ -116,13 +119,25 @@ class ChatModel(Protocol):
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse: ...
 
 
+def _is_timeout(e: Exception) -> bool:
+    return "Timeout" in type(e).__name__
+
+
+def _reasoning_of(obj: Any) -> str | None:
+    return getattr(obj, "reasoning_content", None) or (getattr(obj, "model_extra", None) or {}).get(
+        "reasoning_content"
+    )
+
+
 class LLMClient:
-    def __init__(self, cfg: LLMConfig | None = None):
+    def __init__(self, cfg: LLMConfig | None = None, http_client: Any = None):
         from openai import OpenAI
 
         self.cfg = cfg or LLMConfig()
         api_key = os.environ.get(self.cfg.api_key_env) or "EMPTY"  # 本地 vLLM 不需要 key
-        self._client = OpenAI(api_key=api_key, base_url=self.cfg.base_url, timeout=self.cfg.timeout, max_retries=0)
+        self._client = OpenAI(
+            api_key=api_key, base_url=self.cfg.base_url, timeout=self.cfg.timeout, max_retries=0, http_client=http_client
+        )
         self.usage = UsageStats()
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
@@ -136,34 +151,74 @@ class LLMClient:
             kwargs["tools"] = tools
         if self.cfg.extra_body:
             kwargs["extra_body"] = self.cfg.extra_body
-        last_err: Exception | None = None
+        timeouts = 0
         for attempt in range(self.cfg.max_retries + 1):
             try:
-                resp = self._client.chat.completions.create(**kwargs)
+                r = self._create_stream(kwargs) if self.cfg.stream else self._create(kwargs)
                 break
             except Exception as e:
-                last_err = e
-                if attempt == self.cfg.max_retries or not _retryable(e):
+                timeouts += _is_timeout(e)
+                if (
+                    attempt == self.cfg.max_retries
+                    or not _retryable(e)
+                    or timeouts > self.cfg.max_timeout_retries
+                ):
                     raise
                 time.sleep(min(60, 2 * 2**attempt) * (0.5 + random.random()))  # 指数退避 + 抖动
-        else:  # pragma: no cover
-            raise RuntimeError(last_err)
+        self.usage.add(r)
+        return r
+
+    def _create(self, kwargs: dict) -> LLMResponse:
+        resp = self._client.chat.completions.create(**kwargs)
         choice = resp.choices[0]
         msg = choice.message
-        calls = [
-            ToolCall(c.id, c.function.name, c.function.arguments or "{}") for c in (msg.tool_calls or [])
-        ]
-        reasoning = getattr(msg, "reasoning_content", None) or (getattr(msg, "model_extra", None) or {}).get(
-            "reasoning_content"
-        )
-        r = LLMResponse(
+        calls = [ToolCall(c.id, c.function.name, c.function.arguments or "{}") for c in (msg.tool_calls or [])]
+        return LLMResponse(
             content=msg.content,
             tool_calls=calls,
             finish_reason=choice.finish_reason,
-            reasoning=reasoning,
             prompt_tokens=getattr(resp.usage, "prompt_tokens", 0) or 0,
             completion_tokens=getattr(resp.usage, "completion_tokens", 0) or 0,
+            reasoning=_reasoning_of(msg),
         )
-        self.usage.add(r)
-        return r
+
+    def _create_stream(self, kwargs: dict) -> LLMResponse:
+        stream = self._client.chat.completions.create(**kwargs, stream=True, stream_options={"include_usage": True})
+        content: list[str] = []
+        reasoning: list[str] = []
+        calls: dict[int, dict[str, str]] = {}
+        finish = None
+        usage = None
+        for chunk in stream:
+            if getattr(chunk, "usage", None):
+                usage = chunk.usage
+            if not chunk.choices:
+                continue
+            ch = chunk.choices[0]
+            d = ch.delta
+            if d.content:
+                content.append(d.content)
+            rc = _reasoning_of(d)
+            if rc:
+                reasoning.append(rc)
+            for tc in d.tool_calls or []:
+                slot = calls.setdefault(tc.index or 0, {"id": "", "name": "", "args": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                if tc.function and tc.function.name and not slot["name"]:
+                    slot["name"] = tc.function.name  # 有的服务每个分片都重复带 name，只取第一次
+                if tc.function and tc.function.arguments:
+                    slot["args"] += tc.function.arguments
+            if ch.finish_reason:
+                finish = ch.finish_reason
+        return LLMResponse(
+            content="".join(content) or None,
+            tool_calls=[
+                ToolCall(c["id"] or f"call_{i}", c["name"], c["args"] or "{}") for i, c in sorted(calls.items())
+            ],
+            finish_reason=finish,
+            prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            reasoning="".join(reasoning) or None,
+        )
 
