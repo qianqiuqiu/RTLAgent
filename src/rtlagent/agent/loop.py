@@ -18,6 +18,9 @@ from . import prompts
 from .crosscheck import MODEL_TOP, SpecOracle
 
 
+SUBMITTED_FILE = "submitted.sv"  # 运行结束后写入，agent 看不到
+
+
 @dataclass
 class AgentConfig:
     max_turns: int = 30
@@ -174,14 +177,19 @@ class Agent:
             ):
                 # 最新版本没通过自测（常见于"通过后继续乱改"），交最后一次通过的版本
                 ctx.submitted = env.step(ctx.verified_code)
+                ctx.extra["submitted_code"] = ctx.verified_code
                 res.stop_reason = "auto_submitted_verified"
             elif current is not None:
                 ctx.submitted = env.step(current)
+                ctx.extra["submitted_code"] = current
                 res.stop_reason = "auto_submitted"
             else:
                 res.stop_reason = "no_design"
 
         res.result = ctx.submitted
+        if ctx.extra.get("submitted_code") is not None:
+            # 真正被判分的代码（自动提交快照时不是工作区里最新的 TopModule.sv），regrade 用它
+            (workspace / SUBMITTED_FILE).write_text(ctx.extra["submitted_code"])
         if oracle is not None:
             res.info["spec_model"] = oracle.status
             if oracle.code and oracle.status == "ok":

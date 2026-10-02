@@ -196,6 +196,10 @@ def _submitted_code(out_dir: Path, row: dict) -> str | None:
     if row.get("mode") == "single":
         replies = [e["message"] for e in events if e["event"] == "message" and e["message"]["role"] == "assistant"]
         return extract_code(replies[-1].get("content") or "") if replies else None
+    submitted = out_dir / "workspaces" / tag / "submitted.sv"
+    if submitted.is_file():  # 新运行：记录了真正被判分的代码
+        return submitted.read_text()
+    # 旧运行：取提交时的路径。auto_submitted_verified 交的是快照，这里拿到的是最新文件，可能不是同一份
     path = "TopModule.sv"
     for e in events:
         if e["event"] == "tool" and e.get("name") == "submit":

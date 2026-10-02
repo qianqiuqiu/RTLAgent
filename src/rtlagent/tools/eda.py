@@ -204,6 +204,7 @@ def submit(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
             return ToolResult(msg, data={"cross_check": cc.to_dict()})
     res = ctx.env.step(code)
     ctx.submitted = res
+    ctx.extra["submitted_code"] = code
     return ToolResult(
         f"submitted. hidden evaluation: {res.failure.value}, reward={res.reward:.3f}",
         terminal=True,

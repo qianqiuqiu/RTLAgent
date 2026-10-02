@@ -140,3 +140,25 @@ def test_spec_oracle_normalizes_outputs_and_repairs_once(task):
     assert o.status == "ok" and o.detail == "repaired x1" and "compile errors" in llm.seen[1][-1]["content"]
     o = SpecOracle.build(ScriptedLLM([broken, broken]), task)
     assert o.status == "bad_model" and "compile errors" in o.detail
+
+
+def test_graded_code_is_saved_for_regrade(tmp_path, task):
+    """自动提交快照时，被判分的是快照而不是最新文件；submitted.sv 必须是快照，regrade 才能复现。"""
+    from rtlagent.evaluate import _submitted_code
+
+    broken = GOOD.replace("q <= d", "q <= ~d")
+    llm = ScriptedLLM(
+        [
+            [("write_file", {"path": "TopModule.sv", "content": GOOD}), ("write_file", {"path": "tb.sv", "content": TB})],
+            [("simulate", {"files": ["TopModule.sv", "tb.sv"]})],
+            [("write_file", {"path": "TopModule.sv", "content": broken})],
+        ]
+    )
+    out = tmp_path / "run"
+    ws = out / "workspaces" / f"{task.id}__s0"
+    rec = Recorder(out / "trajectories" / f"{task.id}__s0.jsonl")
+    res = Agent(llm, cfg=AgentConfig(max_turns=3, budget_warning_turns=0)).run(task, ws, recorder=rec)
+    rec.close()
+    assert res.stop_reason == "auto_submitted_verified"
+    assert (ws / "submitted.sv").read_text() == GOOD and (ws / "TopModule.sv").read_text() == broken
+    assert _submitted_code(out, {"task_id": task.id, "sample": 0, "mode": "agent"}) == GOOD
