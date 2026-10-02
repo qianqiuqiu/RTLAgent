@@ -131,7 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     llm_args(sp)
 
     args = p.parse_args(argv)
-    return {"doctor": cmd_doctor, "solve": cmd_solve, "eval": cmd_eval}[args.cmd](args)
+    try:
+        return {"doctor": cmd_doctor, "solve": cmd_solve, "eval": cmd_eval}[args.cmd](args)
+    except FileNotFoundError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
