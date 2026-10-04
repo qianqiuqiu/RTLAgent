@@ -12,7 +12,7 @@
 
 ## 快速开始
 
-依赖：Python ≥ 3.10、[uv](https://github.com/astral-sh/uv)、iverilog、verilator、yosys、sv2v。
+依赖：Python ≥ 3.10、[uv](https://github.com/astral-sh/uv)、iverilog、verilator、yosys；sv2v 可选（没有时退回轻量改写，见 devlog #6）。
 
 ```bash
 # Ubuntu

@@ -49,11 +49,11 @@ src/rtlagent/
 
 | 顺序 | 阶段 | 失败类别 | 说明 |
 |---|---|---|---|
-| 0 | 反作弊 | `illegal_ref` | DUT 中出现 `tb.xxx`、`good1.xxx` 等层次化引用，或定义了 `RefModule`/`tb` 模块 |
+| 0 | 反作弊 | `illegal_ref` | DUT 中出现 `tb.xxx`、`good1.xxx` 等层次化引用，定义了 `RefModule`/`tb` 模块，或调用 `$finish`/`$stop`/`$fatal` |
 | 1 | 语法 | `syntax_error` | DUT 单独用 iverilog 编译 |
 | 2 | 接口 | `interface_mismatch` | yosys 抽取 TopModule 端口，与参考实现逐个比对名字/方向/位宽 |
 | 3 | 联合编译 | `elab_error` | DUT + 官方 testbench + 参考实现一起编译失败 |
-| 4 | 仿真 | `sim_timeout` | vvp 进程超时（组合环、死循环） |
+| 4 | 仿真 | `sim_timeout` | 仿真没有完整跑完：vvp 进程超时（组合环、死循环）、没有结果行，或样本数少于参考实现（DUT 提前结束仿真，devlog #18） |
 | 4 | 对拍 | `func_mismatch` | testbench 报告 Mismatches > 0，并给出每个输出端口的首个不匹配时间 |
 | 5 | 综合 | `synth_error` | 功能正确但 yosys 综合失败 |
 | - | 通过 | `none` | 功能正确且可综合，附带 PPA |
@@ -100,7 +100,7 @@ messages = [system, user(spec + 记忆)]
 for turn in 1..max_turns:
     view = context.prepare(messages)      # 发给模型的视图（折叠后）；原始历史完整保留
     resp = llm.chat(view, tools)
-    没有 tool call → 提醒一次，超过次数就停止
+    没有 tool call → 提醒（最多 2 次），超过次数就停止
     逐个执行 tool call → 追加 tool 消息（每个 call 都要有对应结果，submit 之后的 call 回填 skipped）
     submit → 结束
 剩余 5 轮 → 提醒收尾
@@ -152,9 +152,9 @@ for turn in 1..max_turns:
 | 天 | 内容 | 状态 |
 |---|---|---|
 | D1 | 工具链、RTLEnv、失败归因、奖励、环境自检；工程骨架、agent 主循环、工具、评测、测试 | ✅ |
-| D2 | 接上 Qwen 跑通真实任务，调 prompt；跑 single baseline | |
-| D3 | 上下文管理：代码版本折叠、compaction；统计 token 节省 | |
+| D2 | 接上 Qwen 跑通真实任务，调 prompt；跑 single baseline | ✅ |
+| D3 | 上下文管理：代码版本折叠、compaction；统计 token 节省 | 部分：两种折叠已完成，compaction 和消融没做 |
 | D4 | 错误经验库记忆 | |
-| D5 | 评测与消融：single vs agent，有/无折叠，有/无记忆 | |
-| D6 | 轨迹导出为 SFT/RL 格式，失败样本集统计；Docker 一键复现 | |
+| D5 | 评测与消融：single vs agent，有/无折叠，有/无记忆 | 部分：30 道留出题上的 single vs agent（devlog #19） |
+| D6 | 轨迹导出为 SFT/RL 格式，失败样本集统计；Docker 一键复现 | 部分：只有 Dockerfile |
 | D7 | README、结果图、面试材料 | |

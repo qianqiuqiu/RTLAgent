@@ -23,7 +23,7 @@
   ```bash
   git pull
   uv run rtlagent doctor            # 最后一行要是 ping: OK
-  uv run pytest -q                  # 当前 35 个测试全过
+  uv run pytest -q                  # 当前 40 个测试全过
   ```
 
 ## 3. 当前结果（截至交接时）
@@ -37,13 +37,14 @@
 | `agent_v4_p0` | agent v4，P0 开发集 4 题 × 2 | **7/8**（v2 同批 3/8） | prompt 113k |
 | `agent_v4_heldout` / `_heldout2` | agent v4，两个留出集各 15 题 | 9/15、9/15（v2 / v5 成对比较也都是 9/15；v5 代码已删） | prompt 约 110k |
 | `agent_v4cc_heldout` / `_heldout2` | v4 + 独立参考模型对拍（已放弃，代码已删） | 9/15、10/15 | prompt 约 145k |
+| 同一批 30 道留出题 | single_nothink / agent v4 / single_full | 10/30、18/30、**21/30**（devlog #19） | — |
 
 2026-10-02 这一轮的细节见 devlog 开头的“主线”、#13～#17 和末尾的“本轮小结”。当前代码里的 agent 就是 v4。
 
 agent 的 3 道题：Prob034_dff8、Prob039_always_if、Prob045_edgedetect2。**3 道题只能看方向，不能下结论。**
 
 single_nothink 的 50 道失败题：24 个 syntax_error（其中 12 个是 `output` 没声明成 `reg` 就在 always 里赋值）、
-25 个 func_mismatch、1 个 interface_mismatch、1 个 synth_error。语法类 agent 用 lint 能修（Prob039 已验证）。
+25 个 func_mismatch、1 个 interface_mismatch。另有 1 个 synth_error 功能已通过，算在 105 道通过题里。语法类 agent 用 lint 能修（Prob039 已验证）。
 
 ## 4. 工作规则（必须遵守）
 
@@ -122,6 +123,7 @@ agent 两次都写成了组合逻辑（早一拍）。testbench 报不匹配时�
 ## 7. 已知的坑（详见 devlog）
 
 - iverilog 的 `sorry:` 在返回码为 0 时只是警告（#10，已修）。
+- DUT 提前结束仿真会让隐藏 testbench 打印 `Mismatches: 0 in 0 samples`（#18，已修：禁止 `$finish` 等、要求样本数和参考实现一致、结果行加随机前缀防伪造）。
 - testbench 自带的 TIMEOUT 不算失败，以 `Mismatches:` 行为准，和官方脚本不同（#1c）。
 - 思考模式下 `max_tokens` 似乎不限制思考长度，难题一次能输出 3 万多 token（#9）。
 - 排除调用失败的题会让通过率偏高，因为失败和难度相关（#9）。
