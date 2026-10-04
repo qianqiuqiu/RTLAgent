@@ -26,7 +26,7 @@
   uv run pytest -q                  # 当前 41 个测试全过
   ```
 
-## 3. 当前结果（截至交接时）
+## 3. 当前结果（截至 2026-10-04）
 
 | 运行名 | 配置 | 结果 | 每题 token |
 |---|---|---|---|
@@ -77,48 +77,78 @@ uv run python scripts/show_traj.py agent_exp1 Prob045          # 加 --full 看�
 
 工作目录：`runs/<name>/workspaces/<task>__s0/` 里有 agent 最终的 `TopModule.sv`、`tb.sv`，可以直接用 iverilog 复现。
 
-## 6. 下一步（按优先级）
+## 6. 推进路线（2026-10-04 定，按顺序做）
 
-### P0：自测“自我确认”——agent 改 testbench 去迎合错误的设计
-**状态（2026-10-02）：告一段落。** “改期望值迎合设计”已由测试先行消除（devlog #13～#14），但留出集通过率没变：
-剩下的是设计和测试共享同一遍对规格的误读（#15）。下面三个办法都试过了，第三个（独立参考模型）没有带来真实修复，
-代码已删除（#16）。建议转向 P2，或者只在“读规格”这一步开思考。
-以下是原始描述。
+**目标定位**：不再改 agent prompt。项目的主线是“一个做过对抗测试、可以当 RL 奖励的判分环境”加“一份统计上站得住的
+single vs agent 结论”。AI4EDA 岗看前者，Agent 岗看后者的诊断和实验方法。
 
-**最重要的发现。** Prob045 规格写的是 “set to 1 **the cycle after** the transition”，即输出应该是寄存器输出、晚一拍。
-agent 两次都写成了组合逻辑（早一拍）。testbench 报不匹配时，agent 判断“testbench 错了”，就把**期望值改成和设计一致**。
-设计和测试由同一个模型、基于同一个误解写出来，“自测通过”就不能说明设计是对的。
-（v2 的第 9 轮：“The waveform shows the DUT is correct ... My testbench model was wrong”。）
+每完成一个里程碑：在这里把状态改成 ✅ 并写上 devlog 编号和运行名；结果写进 devlog（现象 → 原因 → 改动 → 教训）。
 
-可以尝试的通用改法（逐个做、逐个对比）：
-- **先规格后设计**：写设计之前，让 agent 根据规格写出一张逐周期的期望时序表
-  （例如“第 N 拍 in 变化 → 第 N+1 拍 anyedge 为 1”），testbench 的期望值必须从这张表推出来。
-- **修改 testbench 期望值时必须引用规格原文**，说明为什么原来的期望错了；不能因为“和设计不一致”就改。
-- 可选：一个专门的工具或子步骤，只看规格、不看设计，独立生成 testbench 的参考模型，避免和设计共享误解。
+### M0 判分环境“不误放”验证 —— 离线，0 token
+- `scripts/mutation_test.py`：对 155 道题的参考实现自动生成错误版本（空模块、常数 0/1、输出取反、翻转一位、
+  寄存器输出多延一拍、去掉 `initial`、宏拼出来的中途 `$finish`、自己打印假结果行、`tb.xxx` 引用），全部送进 `RTLEnv.step`。
+- 输出每类变异的检出率；没检出的逐个归类为“等价变异”（例如那一位在激励下从不变化）或“环境漏洞”。
+- 同一个脚本检查奖励性质：参考实现的 reward 是该题最高；被检出的变异 reward ≤ 0.1；同一份代码 step 两次结果相同；
+  单次 step 耗时 P50/P95（决定以后 GRPO 的吞吐）。
+- 发现漏洞就修，补回归测试，跑 pytest + `check_env.py`（155/155）。顺手把 `fetch_verilog_eval.sh` 固定到数据集 commit `c498220`。
+- **完成标准**：每个没检出的变异都有归类，环境漏洞为 0（或已修复）。结果写 devlog #21。
 
-验证用的题（同类时序问题）：Prob045_edgedetect2、Prob066_edgecapture、Prob078_dualedge、Prob063_review2015_shiftcount。
-注意：这些题的选择只是用来观察，不要把它们的具体内容写进 prompt。
+### M1 统计上站得住的主结果 —— 付费，约 590 万 token（唯一必须花钱的一步）
+- **抽题**：新抽 30 题，按全集的通过/失败比例分层（single_nothink 失败 50/155 ≈ 32% → 10 道失败 + 20 道通过），
+  排除开发集 4 题和已用过的 30 道留出题：`--failed-from single_nothink --n-failed 10 --passed-from single_nothink --n-passed 20 --seed 2 --exclude ...`。
+- **先预注册**：跑之前在 devlog 写假设、抽题命令、n、停止规则、预计 token。
+- **三个运行**：`main_single_nothink`（-n 3）、`main_single_full`（-n 2）、`main_agent_v4`（-n 2，关思考）。
+  token 估算：agent 失败题每题约 13.5 万、通过题约 7 万 → (10×135k + 20×69k)×2 ≈ 5.5M；两个 single 合计约 0.35M。
+- **停止规则**：agent 跑完前 10 个样本，如果均值超过 15 万/样本，降到 n=1 并记录。
+- `scripts/paired_stats.py`（约 50 行，不加新 flag）：每题通过率取样本均值，两两配对差做按题 bootstrap 的 95% 置信区间，
+  加符号检验；报每题 token。
+- **完成标准**：0 个 infra error（用 `--resume` 补跑，不排除）；三方两两差值都有置信区间。分不出差距也如实报告，不追加题量。
 
-### P1：扩大评测，验证 agent（v4）是否真的有效
-- 在 single_nothink 的 50 道失败题里取 20 道跑 agent，并**另取 10 道 single 已通过的题**，检查 agent 会不会把对的改错。
-  已有参数：`--failed-from RUN --n-failed N --passed-from RUN --n-passed M --seed S --exclude 前缀...`。
-  2026-10-02 已在两个留出集（各 10 道失败题 + 5 道通过题）上跑过 v4，见 devlog #15。
-- 最终要拿到“同一批题上 single_nothink vs agent”的对比，以及“agent（不思考） vs single_full（思考）”的参照。
+### M2 二选一的改进实验，以 M1 的 agent 为配对基线 —— 付费，有闸门
+- **M2a 错误经验库（D4）**，先做，便宜：
+  - 学经验的题和评测的题严格分开：学习集用已有轨迹加 single_nothink 在非 M1 题上的失败样本；评测集就是 M1 的 30 题。
+  - `FileMemory`：最多 10 条经验，全部注入，不做检索；`frozen=True` 时 `record` 不写。加测试保证评测时经验文件不变
+    （`loop.py:180` 每题结束都会把带隐藏判分结果的 outcome 交给 `memory.record`，必须先有冻结模式）。
+  - 用 grep 确认经验里没有题号和题目特有的信号名（规则 1）。
+  - 闸门：single_nothink + 记忆在 M1 的 30 题上 -n 3（约 0.3M，含提炼），和 `main_single_nothink` 配对比较。
+    置信区间不跨 0 才接进 agent（再加约 5.5M），否则写成负结果，D4 到此为止。
+- **M2b 只在读规格那一轮开思考**：`LLMClient.chat()` 加一个 `extra_body` 参数，第 1 轮（写 `spec_trace.md`）开思考，其余关闭。
+  只加这一个开关。闸门：M1 的 30 题 n=1（约 2.7M），点估计提升不到 +2/30 就停，写成负结果。
+- 两个里最多只把一个扩大到 n=2。
 
-### P2：D4 记忆（错误经验库）
-- 必须**先划分题目**：一部分题用来积累经验（可以利用隐藏测试的反馈），另一部分题只用来评测。不能用同一批题既学又测。
-- 典型可以沉淀的经验：寄存器没有复位时给确定的初值（Prob034/053/104 都是在时间 5 有 1 个不匹配，见 devlog #2）、
-  `output` 要声明成 `reg` / `logic` 才能在 always 里赋值、枚举赋值需要显式转换。
-- 接口已经留好：`src/rtlagent/memory/base.py`（`recall` / `record`）。
+### M3 打通 RL 闭环 —— 离线，0 API 额度
+- `scripts/export_traj.py`：SFT 数据只取隐藏测试通过的 agent 轨迹（未折叠历史，OpenAI messages + tools 格式），
+  **去掉 submit 结果里的 `data` 和一切隐藏判分信息**；RL 提示集（task_id + 规格）；失败样本集按类别统计。加测试断言输出里没有隐藏结果。
+- `rtlagent/env/trl_reward.py`：`reward_fn(completions, task_id, **kw) -> list[float]`，抽代码块调 `RTLEnv.step`，进程池并行。
+- 用已有单次生成样本加 M0 的变异验证：reward 和判分 100% 一致；同一题多个样本的 reward 有差异的比例（GRPO 需要组内方差）；
+  一组 8 个样本要多少秒。
+- 可选（有 GPU 才做）：Qwen2.5-Coder-0.5B + TRL `GRPOTrainer`，20 道简单题、每组 8 个、约 50 步，交付一条训练集 reward 曲线。
+  只声称“闭环跑通”，不声称泛化。没有 GPU 就做 10 步冒烟测试。
 
-### P3：上下文管理收尾（D3）
-- 已有：旧工具输出折叠（`--no-elide` 关闭）、旧版本代码折叠（`--no-fold` 关闭）。
-- 做消融：同一批题分别跑默认 / `--no-fold` / `--no-elide`，量 prompt token 和通过率。
-- 超预算时的 LLM 摘要 compaction 还没做，优先级低于上面几项。
+### M4 README 和面试材料 —— 离线
+- README：环境可信度表（155/155、M0 检出率、#18 三层防护）；M1 主结果表（含每题 token 和置信区间）；
+  一张图（横轴每题 token 取对数，纵轴 pass@1，带误差棒）；“试过但没用的”（v3/v5 prompt、独立参考模型）；M2 的结果。
+- 修 README 里用 `--limit` 选题的示例（有偏差）和 `.env.example` 的默认模型；更新 design.md 路线图状态。
+- **完成标准**：README 里每个数字都能追溯到一个运行名，并能用 `scripts/` 下的脚本重算。
 
-### P4：D6/D7
-- 把轨迹导出为 SFT / RL 训练格式（轨迹里保存的是**未折叠**的完整历史）。
-- README 补结果表和一张对比图。
+**预算**：推荐 M0 + M1 + M2a 闸门 + M2b n=1 + M3（不含 GRPO）+ M4 ≈ 890 万 token（不做 M2b ≈ 620 万）；上一轮约 1700 万。
+M0、M3、M4 离线，可以和 M1 的运行并行。
+
+**明确不做**：新的 prompt 版本和新的 CLI flag；上下文消融（每组约 550 万，价值低）；LLM compaction；全量 155 题跑 agent；
+agent 每题 n≥3；换模型对比；独立参考模型、多 agent 互验、检索式记忆；PPA 精化或改奖励权重；为了显著追加题量或换种子重抽。
+
+### 简历口径（数字都核实过，见 devlog #18～#21）
+- 可以写：环境自检 155/155（排除 1 道数据集 bug 题）；修复 3 个会改变判分结论的漏洞（`sorry` 误判误杀 3 题、`$finish` 提前结束、
+  伪造结果行），462 个历史样本复核无一受影响；排除调用失败会高估通过率（失败的 20 题补跑后 55%，其余 85%）；
+  single 不思考 67.7%、思考 83.2%（155 题，n=1）；同批 30 题 agent 18/30 vs 思考单次 21/30，token 约 15 倍，差距不显著（McNemar p≈0.5）。
+- 不能单独写：开发集 7/8（是调 prompt 用的题，且 2 个是 Prob078 竞争型通过）；留出集 9/15（和 v2 逐题相同）；
+  token -43%（3 题，降幅全来自 1 题，另两题反而涨了）；“agent 超过基线”（只超过了按其失败题抽样的不思考单次）。
+- 没做完之前不能写：用于 GRPO 训练、错误经验库、轨迹导出。
+
+### 之前的 P0～P4（2026-10-02 之前的计划，状态）
+- P0 自测“自我确认”：已解决“改期望值迎合设计”，但留出集通过率不变（devlog #13～#16），不再继续。
+- P1 扩大评测：两个留出集已跑（#15）；同批对比见 #19；统计上站得住的版本并入 M1。
+- P2 D4 记忆 → M2a。P3 上下文消融 → 不做。P4 D6/D7 → M3、M4。
 
 ## 7. 已知的坑（详见 devlog）
 
