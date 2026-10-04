@@ -42,6 +42,7 @@ ln -s /Users/qianqiu/Desktop/project/workspace/runs runs
 
 uv run pytest -q                              # ✅ 41 passed
 uv run python scripts/check_env.py -j 4       # ✅ 155 tasks: {'none': 155}
+uv run python scripts/mutation_test.py        # ✅ 约 1 分钟，退出码 0；1672 个错误版本，漏检的只有 9 个等价变异（devlog #21）
 ```
 
 - 不链数据时：4 failed + 22 skipped。4 个失败来自 `tests/test_context_eval.py` 里直接调用 `load_tasks`、没加 `needs_data` 标记的测试。
@@ -96,9 +97,9 @@ PPA 分 = `0.5·min(1, ref_cells/cells) + 0.5·min(1, ref_depth/depth)`（`rewar
    现在有三层：静态禁止结束仿真的系统任务（`illegal_ref`）；0 不匹配时样本数必须等于参考实现（`rtl_env.py:163-172`，能兜住用宏拼出来的 `$finish`）；
    结果行加每次随机的前缀。回归测试见 `tests/test_env.py`、`tests/test_anticheat.py`。已有 462 个样本只读扫描过，判分都不变，所以没有 regrade。
    **教训：被评测的代码和判分器共用一个进程时，它的任何输出都不能信。**
-2. **`check_env.py` 只防“误杀”，不防“误放”**：它只验证参考实现能过，错误设计会不会被判对没有系统检查。#18 补了几条针对性的回归测试，但系统的变异测试（每道题都试：取反输出、空模块、常数输出、去掉初值……）还没做。
+2. **✅ 已补：“误放”验证**（devlog #21）。`check_env.py` 只防误杀；`scripts/mutation_test.py` 对每道题生成 10 类错误版本，1672 个里漏检的 9 个全是等价变异。它还查出：Prob053 的 testbench 只检查 1/100 个样本，Prob095、Prob136 上电不复位、有一段不检查（激励问题）；Prob034/053/104 规格没写初值，不写初值的正确设计会被误杀。做 RL 时这几道题要排除或标注。
 3. **奖励尺度跨题不一致**：参考实现综合失败的题满分 0.7；时序题参考深度常为 0，DUT 有任何组合逻辑深度分就是 0。跨题比 `mean_reward` 没意义。
-4. **数据集和工具版本没固定**：`fetch_verilog_eval.sh` 拉 HEAD（本机是 `c498220`），Dockerfile 有 sv2v 而本机没有，`to_verilog` 走不同分支。换机器必须先跑 `check_env.py`。
+4. **工具版本没固定**：数据集已固定到 `c498220`（devlog #21），但 Dockerfile 有 sv2v 而本机没有，`to_verilog` 走不同分支；iverilog/yosys 版本也不同。换机器必须先跑 `check_env.py` 和 `mutation_test.py`。
 5. `regrade` 默认 `with_synth=True`，不读原运行的 `--no-synth` 配置。
 
 ---
@@ -243,7 +244,7 @@ LLM 客户端用流式请求（思考模型不会读超时，devlog #8），只�
 
 `$finish` 漏洞（#18）和预算提醒 bug（#20）已经修好。剩下的：
 
-1. **“误放”变异测试**：每道题自动生成几种错误设计，确认环境都判错（2.3 第 2 条）。直接关系到 RL 奖励的可信度。
+1. ✅ M0“误放”变异测试已完成（devlog #21）。下一步是 M1：预注册的同批对比。
 2. 评测噪声：之后的对比至少 n=2 或扩大题量。
 3. HANDOFF P2：错误经验库（`memory/base.py` 已留 `recall/record` 接口），**先划分“学经验的题”和“评测的题”**。
    注意 `loop.py:180` 每题结束都会把带隐藏判分结果的 outcome 交给 `memory.record`，评测题也一样，接真实记忆前要加“只读”模式。

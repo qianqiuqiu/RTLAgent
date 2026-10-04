@@ -25,6 +25,7 @@ cp .env.example .env                     # 填入 DASHSCOPE_API_KEY
 uv run rtlagent doctor                   # 检查环境
 uv run pytest -q                         # 离线测试（不调用 LLM）
 uv run python scripts/check_env.py       # 环境自检：参考实现应全部通过
+uv run python scripts/mutation_test.py   # 反向自检：错误版本应全部判错（只有等价变异会漏检）
 ```
 
 或者用 Docker：

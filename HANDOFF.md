@@ -50,7 +50,8 @@ single_nothink 的 50 道失败题：24 个 syntax_error（其中 12 个是 `out
 
 1. **不泄露评测答案**。不要把 `*_ref.sv`、`*_test.sv` 的内容，或某道题的隐藏判分结果，写进 prompt、记忆或任何 agent 可见的地方。
    不要加针对某一道题的提示。改进必须是通用的 RTL / 验证知识。
-2. **改了 `src/rtlagent/env/` 后必须跑**：`uv run pytest -q` 和 `uv run python scripts/check_env.py -j 4`（要求 155/155 none），
+2. **改了 `src/rtlagent/env/` 后必须跑**：`uv run pytest -q`、`uv run python scripts/check_env.py -j 4`（要求 155/155 none）
+   和 `uv run python scripts/mutation_test.py`（退出码要是 0：漏检的正好是 devlog #21 那 9 个等价变异、奖励性质没问题、没有编译不过的变异），
    然后对已有运行跑 `uv run rtlagent regrade <run>`，不需要重新调用模型。
 3. **实验口径**：一次运行里不要混用开/关思考、不同模型或不同代码版本。每次改动用新的 `--name`（如 `agent_exp1`），
    并用 `scripts/compare_runs.py` 和之前的运行逐题对比。
@@ -84,7 +85,10 @@ single vs agent 结论”。AI4EDA 岗看前者，Agent 岗看后者的诊断和
 
 每完成一个里程碑：在这里把状态改成 ✅ 并写上 devlog 编号和运行名；结果写进 devlog（现象 → 原因 → 改动 → 教训）。
 
-### M0 判分环境“不误放”验证 —— 离线，0 token
+### M0 判分环境“不误放”验证 —— 离线，0 token —— ✅ 2026-10-04（devlog #21）
+> 结果：1672 个变异、环境漏洞 0 个；9 个漏检全是等价变异；奖励性质全部成立；step p50 0.32s / p95 1.16s。
+> 做 RL 提示集时要排除或标注：Prob053（只查 1/100 个样本）；Prob095、Prob136（上电不复位，一段不检查）；
+> Prob034/053/104（规格没写初值，不写初值的正确设计会被误杀）。
 - `scripts/mutation_test.py`：对 155 道题的参考实现自动生成错误版本（空模块、常数 0/1、输出取反、翻转一位、
   寄存器输出多延一拍、去掉 `initial`、宏拼出来的中途 `$finish`、自己打印假结果行、`tb.xxx` 引用），全部送进 `RTLEnv.step`。
 - 输出每类变异的检出率；没检出的逐个归类为“等价变异”（例如那一位在激励下从不变化）或“环境漏洞”。
