@@ -140,7 +140,8 @@ class Agent:
                     res.stop_reason = "submitted"
                     break
                 left = self.cfg.max_turns - turn
-                if self.cfg.budget_warning_turns and left == self.cfg.budget_warning_turns and not warned:
+                # 用 <= 而不是 ==：恰好到阈值的那一轮如果没调工具（走了上面的 continue），之后要补发
+                if self.cfg.budget_warning_turns and 0 < left <= self.cfg.budget_warning_turns and not warned:
                     warned = True
                     note = {"role": "user", "content": prompts.BUDGET_WARNING.format(left=left)}
                     messages.append(note)

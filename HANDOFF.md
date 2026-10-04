@@ -23,7 +23,7 @@
   ```bash
   git pull
   uv run rtlagent doctor            # 最后一行要是 ping: OK
-  uv run pytest -q                  # 当前 40 个测试全过
+  uv run pytest -q                  # 当前 41 个测试全过
   ```
 
 ## 3. 当前结果（截至交接时）

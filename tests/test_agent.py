@@ -81,6 +81,16 @@ def test_budget_warning_is_sent_once(tmp_path, task):
     assert len(warnings) == 1 and "3 turns left" in warnings[0]["content"]
 
 
+def test_budget_warning_survives_a_turn_without_tool_calls(tmp_path, task):
+    """回归测试：剩余轮数恰好等于阈值的那一轮模型没调工具（走了 nudge 分支），之后也要补发提醒。"""
+    tool = [("list_files", {})]
+    llm = ScriptedLLM([tool] * 4 + ["thinking out loud"] + [tool] * 3)  # 第 5 轮后剩 3 轮，正好是阈值
+    Agent(llm, cfg=AgentConfig(max_turns=8, budget_warning_turns=3)).run(task, tmp_path / "ws")
+    warned = lambda view: [m for m in view if m["role"] == "user" and "turns left" in m["content"]]  # noqa: E731
+    assert len(warned(llm.seen[6])) == 1 and "2 turns left" in warned(llm.seen[6])[0]["content"]  # 第 6 轮之后补发
+    assert len(warned(llm.seen[-1])) == 1
+
+
 def test_graded_code_is_saved_for_regrade(tmp_path, task):
     """自动提交快照时，被判分的是快照而不是最新文件；submitted.sv 必须是快照，regrade 才能复现。"""
     from rtlagent.evaluate import _submitted_code
