@@ -36,7 +36,8 @@ def compute_reward(res: StepResult, cfg: RewardConfig) -> float:
         return 0.0
     r = cfg.compile_weight
     if f in (FailureType.SIM_TIMEOUT, FailureType.FUNC_MISMATCH):
-        if cfg.partial_func_weight and res.samples:
+        # 部分分只给真正跑完的对拍；仿真提前结束时样本是残缺的，不能按比例给分
+        if cfg.partial_func_weight and f == FailureType.FUNC_MISMATCH and res.samples:
             r += cfg.partial_func_weight * (1 - (res.mismatches or 0) / res.samples)
         return r
     r += cfg.func_weight

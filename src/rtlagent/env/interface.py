@@ -15,11 +15,15 @@ Ports = dict[str, tuple[str, int]]  # name -> (direction, width)
 
 # DUT 中出现这些层次化引用，说明在偷看 testbench / 参考模型
 _ILLEGAL_REF_RE = re.compile(r"\b(?:tb|good1|stim1|top_module1)\s*\.\s*\w+|\bmodule\s+(?:RefModule|tb|stimulus_gen)\b")
+# 设计里不该有结束仿真的系统任务：提前 $finish 会让隐藏 testbench 打印 "Mismatches: 0 in 0 samples"（devlog #18）
+_SIM_CONTROL_RE = re.compile(r"(?<![\w$])\$(?:finish\w*|stop|fatal|exit)\b")
 
 
 def find_illegal_refs(code: str) -> list[str]:
-    code = re.sub(r"//.*|/\*[\s\S]*?\*/", "", code)
-    return sorted(set(m.group(0) for m in _ILLEGAL_REF_RE.finditer(code)))
+    # 去掉注释、转义标识符（可以含引号，会骗过字符串匹配）和字符串
+    code = re.sub(r'//.*|/\*[\s\S]*?\*/|\\\S+|"(?:\\.|[^"\\\n])*"', " ", code)
+    found = [m.group(0) for m in _ILLEGAL_REF_RE.finditer(code)] + [m.group(0) for m in _SIM_CONTROL_RE.finditer(code)]
+    return sorted(set(found))
 
 
 def extract_ports(src: Path, top: str, timeout: float = 60) -> Ports | None:

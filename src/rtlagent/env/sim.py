@@ -13,8 +13,8 @@ from .types import Diagnostic
 # 与 VerilogEval 官方 Makefile 保持一致
 IVERILOG_FLAGS = ["-Wall", "-Winfloop", "-Wno-timescale", "-g2012"]
 
-_MISMATCH_RE = re.compile(r"^Mismatches: (\d+) in (\d+) samples", re.M)
-_HINT_RE = re.compile(r"^Hint: Output '(\w+)' has (\d+) mismatches\. First mismatch occurred at time (\d+)\.", re.M)
+_MISMATCH_RE = r"^{tag}Mismatches: (\d+) in (\d+) samples"
+_HINT_RE = r"^{tag}Hint: Output '(\w+)' has (\d+) mismatches\. First mismatch occurred at time (\d+)\."
 
 
 @dataclass
@@ -44,10 +44,15 @@ class VerilogEvalOutcome:
     output_hints: dict[str, str]
 
 
-def parse_verilog_eval(stdout: str) -> VerilogEvalOutcome:
-    m = _MISMATCH_RE.search(stdout)
+def parse_verilog_eval(stdout: str, tag: str = "") -> VerilogEvalOutcome:
+    """tag：判分时给官方 testbench 的结果行加的随机前缀（见 rtl_env.patch_testbench），只认带前缀的行，
+    这样 DUT 自己 $display 一行假的 "Mismatches: 0 in N samples" 不会被当成结果（devlog #18）。"""
+    prefix = re.escape(f"{tag} ") if tag else ""
+    m = re.search(_MISMATCH_RE.format(tag=prefix), stdout, re.M)
     hints = {
-        name: f"{n} mismatches, first at time {t}" for name, n, t in _HINT_RE.findall(stdout) if int(n) > 0
+        name: f"{n} mismatches, first at time {t}"
+        for name, n, t in re.findall(_HINT_RE.format(tag=prefix), stdout, re.M)
+        if int(n) > 0
     }
     if not m:
         return VerilogEvalOutcome(None, None, hints)

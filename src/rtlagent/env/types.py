@@ -14,7 +14,7 @@ class FailureType(str, Enum):
     SYNTAX_ERROR = "syntax_error"      # DUT 自身无法编译
     INTERFACE_MISMATCH = "interface_mismatch"  # 端口名/方向/位宽与规格不一致
     ELAB_ERROR = "elab_error"          # 与 testbench 一起编译失败（其它 elaboration 问题）
-    SIM_TIMEOUT = "sim_timeout"        # 仿真超时（组合环、死循环等）
+    SIM_TIMEOUT = "sim_timeout"        # 仿真没有完整跑完：超时（组合环、死循环等）、没有结果行、样本数少于参考实现
     FUNC_MISMATCH = "func_mismatch"    # 功能对拍不一致
     SYNTH_ERROR = "synth_error"        # 功能正确但不可综合
 

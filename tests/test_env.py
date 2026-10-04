@@ -62,3 +62,31 @@ def test_iverilog_sorry_is_not_a_syntax_error(tmp_path):
     assert not [d for d in diags if d.severity == "error"]
     f.write_text("module TopModule(input a, output b); assign b = ; endmodule\n")
     assert [d for d in lint.syntax_check(f) if d.severity == "error"]
+
+
+def test_ending_simulation_early_is_not_a_pass(task):
+    """回归测试（devlog #18）：DUT 提前结束仿真时，隐藏 testbench 仍会打印 "Mismatches: 0 in 0 samples"。
+    修复前，下面第一个空设计拿到 reward=1.0（cells=0 时 PPA 两项都按满分算）。"""
+    env = RTLEnv(task)
+    r = env.step(f"{HDR}\n// synopsys translate_off\ninitial $finish;\n// synopsys translate_on\nendmodule\n")
+    assert r.failure == FailureType.ILLEGAL_REF and r.reward < 0
+
+    # 宏能绕过静态检查，要靠"样本数和参考实现一致"兜底；功能正确但只跑了一部分也不算通过
+    sneaky = "`define END(x) $``x\n`timescale 1ps/1ps\n" + HDR
+    for body in ("initial `END(finish);", "initial q = 0; always @(posedge clk) q <= d; initial #100 `END(finish);"):
+        r = env.step(f"{sneaky}\n{body}\nendmodule\n")
+        assert r.failure == FailureType.SIM_TIMEOUT and not r.functional_pass, r
+        assert "ended early" in r.detail and r.reward == 0.1
+
+
+def test_design_cannot_forge_the_result_line(task):
+    """回归测试（devlog #18）：DUT 和 testbench 共用 stdout，DUT 打印的假结果行不能被当成判分结果。"""
+    env = RTLEnv(task, with_synth=False)
+    ref_samples = env.step(task.ref_path.read_text().replace("RefModule", "TopModule")).samples
+    fake = (
+        f'{HDR} always @(posedge clk) q <= 0;\n'
+        f'initial $display("Mismatches: 0 in {ref_samples} samples");\n'
+        f'final $display("Mismatches: 0 in {ref_samples} samples");\nendmodule\n'
+    )
+    r = env.step(fake)
+    assert r.failure == FailureType.FUNC_MISMATCH and r.mismatches > 0, r

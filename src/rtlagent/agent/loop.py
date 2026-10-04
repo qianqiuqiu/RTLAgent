@@ -32,7 +32,7 @@ class AgentConfig:
 class AgentResult:
     task_id: str
     result: StepResult | None
-    stop_reason: str            # submitted | auto_submitted | max_turns | no_design | error
+    stop_reason: str            # submitted | auto_submitted | auto_submitted_verified | no_tool_calls | max_turns | no_design | error
     turns: int
     tool_calls: dict[str, int] = field(default_factory=dict)
     prompt_tokens: int = 0

@@ -186,7 +186,10 @@ def submit(ctx: ToolContext, path: str = "TopModule.sv") -> ToolResult:
     code = src.read_text()
     if find_illegal_refs(code):
         # 提前拦截，给模型一次改正机会；真正判分时环境还会再查一次
-        raise ToolError("submission must contain only the design; remove testbench modules / references to tb.*")
+        raise ToolError(
+            "submission must contain only the design; remove testbench modules / references to tb.* "
+            "and simulation-control tasks ($finish/$stop/$fatal)"
+        )
     res = ctx.env.step(code)
     ctx.submitted = res
     ctx.extra["submitted_code"] = code
