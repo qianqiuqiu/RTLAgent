@@ -24,6 +24,7 @@ from .env import RTLEnv, missing_tools
 from .env.toolchain import OPTIONAL_TOOLS
 from .evaluate import EvalConfig, evaluate, regrade
 from .llm import LLMClient, LLMConfig
+from .memory import FileMemory
 from .session import Recorder
 from .tasks import load_tasks
 from .tasks.verilog_eval import DEFAULT_ROOT
@@ -195,9 +196,11 @@ def cmd_eval(args) -> int:
         (out / "config.json").write_text(
             json.dumps({"argv": sys.argv[1:], "git_commit": commit, "model": llm_cfg.model, "base_url": llm_cfg.base_url,
                         "temperature": llm_cfg.temperature, "max_tokens": llm_cfg.max_tokens,
-                        "extra_body": llm_cfg.extra_body, "tasks": [t.id for t in tasks]}, indent=2)
+                        "extra_body": llm_cfg.extra_body, "tasks": [t.id for t in tasks],
+                        "memory": FileMemory(args.memory).items() if args.memory else None}, indent=2)
         )
-    summary = evaluate(lambda: LLMClient(llm_cfg), tasks, out, cfg, resume=args.resume)
+    make_memory = (lambda: FileMemory(args.memory, frozen=True)) if args.memory else None
+    summary = evaluate(lambda: LLMClient(llm_cfg), tasks, out, cfg, make_memory=make_memory, resume=args.resume)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"\nresults: {out}")
     return 0
@@ -270,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("-j", type=int, default=4, help="parallel workers")
     sp.add_argument("--name", help="run name under runs/")
     sp.add_argument("--no-synth", action="store_true")
+    sp.add_argument("--memory", metavar="FILE", help="inject lessons from this JSON file (always frozen during eval)")
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")
     llm_args(sp)

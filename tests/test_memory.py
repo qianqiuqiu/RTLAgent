@@ -76,3 +76,31 @@ def test_agent_run_with_frozen_memory_leaves_file_unchanged(tmp_path, task):
     assert res.result is not None
     assert "declare outputs assigned in always blocks as reg" in llm.seen[0][1]["content"]
     assert p.read_bytes() == before
+
+
+@needs_eda
+@needs_data
+def test_single_mode_injects_lessons_and_baseline_prompt_unchanged(tmp_path, task):
+    from rtlagent.env import RTLEnv
+    from rtlagent.evaluate import run_single
+    from rtlagent.session import Recorder
+
+    def run(memory):
+        llm = ScriptedLLM([f"```verilog\n{GOOD}\n```"])
+        rec = Recorder(tmp_path / "t.jsonl")
+        row = run_single(llm, task, RTLEnv(task, with_synth=False), rec, memory=memory)
+        rec.close()
+        return llm.seen[0][0]["content"], row
+
+    base, _ = run(None)
+    p = tmp_path / "m.json"
+    FileMemory(p).add("declare outputs assigned in always blocks as reg")
+    before = p.read_bytes()
+    with_mem, row = run(FileMemory(p, frozen=True))
+    assert "declare outputs assigned in always blocks as reg" in with_mem
+    assert "Lessons from previous tasks" in with_mem and "Lessons" not in base
+    assert with_mem.endswith(base[len(task.spec.strip()):])  # 经验只插在规格后面，指令部分不变
+    assert row["result"] is not None and p.read_bytes() == before
+    # 空经验文件 → 与基线逐字相同
+    empty, _ = run(FileMemory(tmp_path / "none.json", frozen=True))
+    assert empty == base

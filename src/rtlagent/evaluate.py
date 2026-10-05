@@ -18,6 +18,7 @@ from .agent import prompts
 from .context import ContextConfig, ContextManager
 from .env import RTLEnv
 from .llm.client import ChatModel
+from .memory import Memory
 from .session import Recorder
 from .tasks import Task
 
@@ -58,8 +59,12 @@ class EvalConfig:
     context: ContextConfig = field(default_factory=ContextConfig)
 
 
-def run_single(llm: ChatModel, task: Task, env: RTLEnv, rec: Recorder) -> dict:
-    messages = [{"role": "user", "content": prompts.SINGLE_SHOT_PROMPT.format(spec=task.spec.strip())}]
+def run_single(llm: ChatModel, task: Task, env: RTLEnv, rec: Recorder, memory: Memory | None = None) -> dict:
+    lessons = memory.recall(task.spec) if memory else ""
+    spec = task.spec.strip()
+    if lessons:  # 没有经验时 prompt 与之前逐字相同，M1 的基线不受影响
+        spec += "\n" + prompts.MEMORY_TEMPLATE.format(lessons=lessons).rstrip()
+    messages = [{"role": "user", "content": prompts.SINGLE_SHOT_PROMPT.format(spec=spec)}]
     resp = llm.chat(messages)
     code = extract_code(resp.content or "", task.top)
     res = env.step(code)
@@ -114,7 +119,7 @@ def evaluate(
         rec = Recorder(traj)
         try:
             if cfg.mode == "single":
-                row = run_single(llm, task, env, rec)
+                row = run_single(llm, task, env, rec, memory=make_memory() if make_memory else None)
             else:
                 agent = Agent(
                     llm,
