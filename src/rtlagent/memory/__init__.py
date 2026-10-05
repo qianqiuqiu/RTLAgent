@@ -1,3 +1,4 @@
 from .base import Memory, NoopMemory
+from .file import FileMemory
 
-__all__ = ["Memory", "NoopMemory"]
+__all__ = ["FileMemory", "Memory", "NoopMemory"]
