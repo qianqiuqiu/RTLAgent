@@ -97,7 +97,9 @@ single vs agent 结论”。AI4EDA 岗看前者，Agent 岗看后者的诊断和
 - 发现漏洞就修，补回归测试，跑 pytest + `check_env.py`（155/155）。顺手把 `fetch_verilog_eval.sh` 固定到数据集 commit `c498220`。
 - **完成标准**：每个没检出的变异都有归类，环境漏洞为 0（或已修复）。结果写 devlog #21。
 
-### M1 统计上站得住的主结果 —— 付费，约 590 万 token（唯一必须花钱的一步）
+### M1 统计上站得住的主结果 —— 付费，约 590 万 token（唯一必须花钱的一步）—— ✅ 2026-10-05（devlog #22）
+> 结果（30 题，运行名 `main_single_nothink` n=3 / `main_single_full` n=2 / `main_agent_v4` n=2）：75.6% / 91.7% / 85.0%；
+> 只有“思考 > 不思考”的 CI 不跨 0；agent 对两者的差都跨 0。agent 约 10 万 prompt token/样本，实际共 609.7 万。0 infra error。
 - **抽题**：新抽 30 题，按全集的通过/失败比例分层（single_nothink 失败 50/155 ≈ 32% → 10 道失败 + 20 道通过），
   排除开发集 4 题和已用过的 30 道留出题：`--failed-from single_nothink --n-failed 10 --passed-from single_nothink --n-passed 20 --seed 2 --exclude ...`。
 - **先预注册**：跑之前在 devlog 写假设、抽题命令、n、停止规则、预计 token。
