@@ -1,0 +1,12 @@
+[
+  "Any output that is assigned inside an always/always_comb/always_ff block must be declared as `output reg` (or `output logic`); only outputs driven by `assign` stay plain wires. Same for internal signals.",
+  "Declare every name exactly once per scope: do not redeclare a signal that is already a port, and do not define the same state/localparam name twice.",
+  "Reply with the complete module and nothing else. Keep comments short and do not work out the solution inside code comments: a long reply can be cut off before `endmodule`, which is a syntax error.",
+  "Use the exact module name TopModule and the port names, widths, directions and order given in the spec; do not add, drop or rename ports.",
+  "For per-bit or per-cell logic over a vector, use a `for` loop with an `integer` index inside an always block (assign defaults before the loop) instead of generate blocks; use generate only to instantiate modules.",
+  "Clocked logic uses non-blocking assignments (<=); combinational always blocks use blocking assignments (=) and give every driven signal a default value first so no latch is inferred.",
+  "Write an FSM as a state register, a separate combinational next-state block with a default next_state = current state, and output logic; decide from the spec whether outputs depend only on the state (Moore) or also on inputs (Mealy).",
+  "Take reset type (synchronous or asynchronous), reset level, reset value and clock edge exactly from the spec; asynchronous reset needs the reset edge in the sensitivity list.",
+  "When the spec gives a table, K-map, or list of cases, transcribe it cell by cell and check every row against the code before replying; do not simplify from memory.",
+  "Mind bit order and widths: [N-1:0] has bit N-1 as MSB; a shift, rotate or concatenation must keep the stated width and direction, and sized literals must match the signal width."
+]

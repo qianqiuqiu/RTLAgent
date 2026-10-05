@@ -400,3 +400,18 @@ agent 前 10 个先完成的样本平均 1.6 万 prompt token，远低于 15 万
 **教训**：agent 值不值得，要同时看这三样：对哪类题有帮助（失败题）、会改坏哪类题（稳定通过题）、成本与难度的关系（越难越贵）。
 只看总 pass@1 会看不出第 4、5 条。
 另：zsh 下 `--tasks $IDS` 不分词，30 个编号变成一个参数，抽到 0 题（0 token 空跑，已删）；脚本里要用数组 `${=...}` 展开。
+
+## M2a：错误经验库 —— 预注册（2026-10-05，跑之前写）
+
+**问题**：给不思考的单次生成注入 10 条通用经验后，在 M1 的同一批 30 题上的 pass@1 比 `main_single_nothink`（75.6%，n=3）高多少？
+**假设**（先写下，不事后改）：有小幅提升（语法类的 `output reg` 等），点估计 > 0；但 CI 可能跨 0。
+**学习集**：`single_nothink`（155 题 n=1）的失败样本里去掉 M1 的 30 题，共 40 个（19 语法、20 功能不符、1 接口）。
+经验只依据编译器诊断和生成代码里的通用错误提炼（12/19 个语法错误是输出没声明成 reg；2 个因回复过长被截断；其余是重复声明、generate 误用）。
+20 个功能不符的样本没有逐个分析，对应的经验（FSM 写法、复位、位序、按表逐格转录）是通用 RTL 知识，不是从这些题的隐藏判分里得来的。
+**经验文件**：`lessons/lessons_v1.json`（10 条，已 grep 确认没有题号、没有题目特有信号名）。评测时 `--memory` 一律冻结。
+**评测集**：M1 的 30 题（`--tasks` 在 zsh 下用 `${=IDS}` 展开）。
+**运行**：`RTLAGENT_ENABLE_THINKING=0 uv run rtlagent eval --mode single --memory lessons/lessons_v1.json -n 3 --name m2a_single_mem`，同模型、同口径。
+**预计 token**：约 0.3M（每样本 prompt 约 0.5k、输出约 0.6k，90 个样本）。
+**统计**：`uv run python scripts/paired_stats.py main_single_nothink m2a_single_mem`，另加 `--drop Prob095 Prob153 Prob031` 的敏感性分析。
+**闸门**：CI 下界 > 0 才把经验接进 agent（再加约 5.5M token）；否则写成负结果，D4 到此为止。
+**注意**：评测集的抽样按 `single_nothink` 的 n=1 分层，基线 n=3 的 75.6% 已含回归均值效应；配对对象是同一批题的 n=3 基线，不是全集的 67.7%。
