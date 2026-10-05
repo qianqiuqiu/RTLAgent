@@ -333,3 +333,32 @@ v4 独赢 3 题（Prob119/130/137），single_full 独赢 6 题（Prob084/086/09
   第一版脚本出过两个让结果虚高的错：103 个“多打一拍”变异全是语法错误（寄存器声明写在了 assign 后面）却被算成“100% 检出”；
   修好后，Prob053 的延迟变异又只是被延迟寄存器的 x 初值拦下，而不是被“晚一拍”拦下。独立复查还发现我把“去掉初值”算成了错误版本，
   其实它测的是误杀。→ 检测率要先确认是被**预期的那一关**、因为**预期的原因**拦下的。
+
+## M1：统计上站得住的主结果 —— 预注册（2026-10-05，跑之前写）
+
+**问题**：同一批新抽的 30 题上，single 不思考 / single 思考 / agent v4（不思考）的 pass@1 差多少？差距的 95% 置信区间是否跨 0？
+**假设**（先写下来，不事后改）：single_full > agent_v4 > single_nothink，但 agent 对 single_full 的差距不显著（#19 的 McNemar p≈0.5 是同方向的旧证据，样本只有 30）。
+**抽题**：从 single_nothink 的失败题抽 10、通过题抽 20（保持全集 ≈32% 失败比例），`--seed 2`。
+排除已用于调参或已评测的 36 题：开发集 Prob045/063/066/078、调试用的 Prob034/039、两个留出集共 30 题（见下方 `--exclude`）。
+（第一次抽样时抽到了 Prob039，它在 v1→v2 调试中用过，所以加进排除名单后重抽；抽样发生在任何运行之前。）
+```
+--failed-from single_nothink --n-failed 10 --passed-from single_nothink --n-passed 20 --seed 2 --exclude Prob045 Prob063 Prob066 Prob078 Prob018 Prob062 Prob073 Prob074 Prob084 Prob088 Prob093 Prob104 Prob108 Prob117 Prob119 Prob130 Prob133 Prob137 Prob139 Prob015 Prob027 Prob030 Prob040 Prob041 Prob070 Prob076 Prob086 Prob098 Prob113 Prob116 Prob126 Prob140 Prob146 Prob149 Prob034 Prob039
+```
+**抽到的 30 题**：
+- 失败 10：Prob050_kmap1 Prob058_alwaysblock2 Prob082_lfsr32 Prob091_2012_q2b Prob095_review2015_fsmshift Prob129_ece241_2013_q8 Prob131_mt2015_q4 Prob141_count_clock Prob153_gshare Prob154_fsm_ps2data
+- 通过 20：Prob004_vector2 Prob008_m2014_q4h Prob012_xnorgate Prob020_mt2015_eq2 Prob025_reduction Prob031_dff Prob038_count15 Prob043_vector5 Prob065_7420 Prob075_counter_2bc Prob077_wire_decl Prob079_fsm3onehot Prob081_7458 Prob085_shift4 Prob094_gatesv Prob118_history_shift Prob120_fsm3s Prob121_2014_q3bfsm Prob128_fsm_ps2 Prob142_lemmings2
+
+**M0 标注的问题题（不换题，抽样已定；报告主结果的同时报一份去掉它们的敏感性分析）**：
+Prob095（上电不复位，一段不检查）、Prob153（56% 样本不被检查）、Prob031（初值从不被比较，等价）。
+
+**运行**（全部 `qwen3.8-flash`，同一代码版本，用 `--name`）：
+| 运行 | 命令要点 | n |
+|---|---|---|
+| `main_single_nothink` | `RTLAGENT_ENABLE_THINKING=0 --mode single` | 3 |
+| `main_single_full` | 思考开启，`--mode single` | 2 |
+| `main_agent_v4` | `RTLAGENT_ENABLE_THINKING=0 --mode agent -j 2` | 2 |
+
+**预计 token**：agent (10×135k + 20×69k)×2 ≈ 5.5M；两个 single 合计 ≈ 0.35M；总计约 590 万。
+**停止规则**：agent 跑完前 10 个样本，若均值 > 15 万 prompt token/样本，降到 n=1 并记录。调用失败一律 `--resume` 补跑，不排除。
+**统计**：`scripts/paired_stats.py`：每题通过率取样本均值，两两配对差做按题 bootstrap 95% CI（10000 次，固定种子）+ 符号检验，另报每题 token。
+**完成标准**：0 个 infra error；三对差值都有 CI。分不出差距就如实报告，不追加题量、不换种子重抽。
