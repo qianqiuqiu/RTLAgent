@@ -432,3 +432,14 @@ agent 前 10 个先完成的样本平均 1.6 万 prompt token，远低于 15 万
 **原因（推测，未验证）**：经验加长了 prompt，同时改变了模型的写法，修掉的语法错误一部分转成了功能错误（例如换了写法后位序、状态机细节出错）；通用建议对已经会写的题是干扰。n=3、30 题的 CI 宽达 ±15pp，也无法排除小幅真实效应，只能说没有证据显示有益。
 **教训**：给不思考的单次生成加通用经验，主要效果是把错误从一类挪到另一类，而不是减少总错误；判断一条经验有没有用要看总 pass@1 的配对差，不能只看它针对的那类错误是否减少。
 **结论**：按预注册，D4 到此为止，不追加题量、不改经验重跑、不接进 agent（省下约 5.5M token）。简历里仍然不能写“错误经验库”有收益，可以写“做过并如实报告了负结果”。
+
+## M2b：只在读规格那一轮开思考 —— 预注册（2026-10-07，跑之前写）
+
+**问题**：agent v4 只在第 1 轮（读规格、写 `spec_trace.md`）开思考、其余轮次关闭，在 M1 的 30 题上的 pass@1 比 `main_agent_v4`（85.0%，n=2，不思考）高多少？
+**假设**（先写下，不事后改）：有提升，点估计 ≥ +2/30（+6.7pp）。依据：M1 里思考单次生成显著优于不思考（+16pp），而 agent 的失败多是规格理解错（Prob141/153）。反方向的可能：多出的思考没改变后面不思考轮次的行为，提升为 0。
+**改动**（只此一个开关）：`LLMClient.chat()` 加可选参数 `extra_body`，只对该次调用生效，和 `cfg.extra_body` 合并；`AgentConfig.spec_turn_thinking`（默认关）为真时第 1 轮传 `{"enable_thinking": True}`；`eval --spec-thinking` 打开。不改 prompt，不动其它轮次。默认行为与 M1 的 agent 逐字相同（测试断言默认不传 `extra_body`）。
+**运行**：`RTLAGENT_ENABLE_THINKING=0 uv run rtlagent eval --mode agent --spec-thinking --tasks ${=IDS} -n 1 -j 2 --name m2b_agent_spec_think`，M1 的 30 题，同模型、同口径。
+**预计 token**：约 2.7M（≈ 30 × 9 万 prompt，另加第 1 轮的思考输出）。
+**停止规则**：前 10 个样本平均 prompt token 超过 15 万就停下并记录；调用失败用 `--resume` 补跑，不排除。
+**统计**：`uv run python scripts/paired_stats.py main_agent_v4 m2b_agent_spec_think`（每题通过率取样本均值，基线 n=2、本次 n=1），另加 `--drop Prob095 Prob153 Prob031` 的敏感性分析。
+**闸门**：配对点估计提升 < +2/30（+6.7pp）就停，写成负结果，不追加题量。M2 两个实验最多只扩大一个到 n=2；M2a 已是负结果，所以这里过了闸门才考虑扩大。

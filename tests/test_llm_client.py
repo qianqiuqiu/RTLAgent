@@ -105,3 +105,15 @@ def test_timeout_retried_at_most_once():
         _client(handler).chat([{"role": "user", "content": "x"}])
     assert "Timeout" in type(ei.value).__name__
     assert calls["n"] == 2  # 首次 + 1 次重试
+
+
+def test_per_call_extra_body_overrides_config_for_that_call_only():
+    from rtlagent.llm.client import LLMClient, LLMConfig, LLMResponse
+
+    c = LLMClient(LLMConfig(extra_body={"enable_thinking": False, "other": 1}))
+    seen = []
+    c._create_stream = lambda kw: (seen.append(kw.get("extra_body")), LLMResponse("x", [], "stop"))[1]
+    c.chat([{"role": "user", "content": "hi"}], extra_body={"enable_thinking": True})
+    c.chat([{"role": "user", "content": "hi"}])
+    assert seen == [{"enable_thinking": True, "other": 1}, {"enable_thinking": False, "other": 1}]
+    assert c.cfg.extra_body == {"enable_thinking": False, "other": 1}

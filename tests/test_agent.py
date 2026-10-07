@@ -111,3 +111,15 @@ def test_graded_code_is_saved_for_regrade(tmp_path, task):
     assert res.stop_reason == "auto_submitted_verified"
     assert (ws / "submitted.sv").read_text() == GOOD and (ws / "TopModule.sv").read_text() == broken
     assert _submitted_code(out, {"task_id": task.id, "sample": 0, "mode": "agent"}) == GOOD
+
+
+def test_spec_turn_thinking_only_on_first_turn(tmp_path, task):
+    llm = ScriptedLLM([[("write_file", {"path": "spec_trace.md", "content": "x"})], [("write_file", {"path": "TopModule.sv", "content": GOOD})], [("submit", {})]])
+    Agent(llm, cfg=AgentConfig(spec_turn_thinking=True)).run(task, tmp_path / "ws")
+    assert llm.extra_bodies == [{"enable_thinking": True}, None, None]
+
+
+def test_spec_turn_thinking_off_by_default(tmp_path, task):
+    llm = ScriptedLLM([[("write_file", {"path": "TopModule.sv", "content": GOOD})], [("submit", {})]])
+    Agent(llm).run(task, tmp_path / "ws")
+    assert llm.extra_bodies == [None, None]

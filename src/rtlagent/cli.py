@@ -177,7 +177,7 @@ def cmd_eval(args) -> int:
         samples=args.n,
         workers=args.j,
         with_synth=not args.no_synth,
-        agent=AgentConfig(max_turns=args.max_turns),
+        agent=AgentConfig(max_turns=args.max_turns, spec_turn_thinking=args.spec_thinking),
         context=ContextConfig(elide_old_tool_outputs=not args.no_elide, fold_superseded_writes=not args.no_fold),
     )
     llm_cfg = _llm_cfg(args)
@@ -273,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("-j", type=int, default=4, help="parallel workers")
     sp.add_argument("--name", help="run name under runs/")
     sp.add_argument("--no-synth", action="store_true")
+    sp.add_argument("--spec-thinking", action="store_true",
+                    help="agent only: enable thinking on turn 1 (reading the spec), keep the client setting afterwards")
     sp.add_argument("--memory", metavar="FILE", help="inject lessons from this JSON file (always frozen during eval)")
     sp.add_argument("--no-elide", action="store_true", help="ablation: disable old tool output elision")
     sp.add_argument("--no-fold", action="store_true", help="ablation: disable folding of superseded file writes")

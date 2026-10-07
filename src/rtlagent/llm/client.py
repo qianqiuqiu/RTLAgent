@@ -116,7 +116,9 @@ class UsageStats:
 class ChatModel(Protocol):
     usage: UsageStats
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse: ...
+    def chat(
+        self, messages: list[dict], tools: list[dict] | None = None, extra_body: dict | None = None
+    ) -> LLMResponse: ...
 
 
 def _is_timeout(e: Exception) -> bool:
@@ -140,7 +142,10 @@ class LLMClient:
         )
         self.usage = UsageStats()
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
+    def chat(
+        self, messages: list[dict], tools: list[dict] | None = None, extra_body: dict | None = None
+    ) -> LLMResponse:
+        """extra_body 只对这一次调用生效，覆盖 cfg.extra_body 里的同名键。"""
         kwargs: dict[str, Any] = dict(
             model=self.cfg.model,
             messages=messages,
@@ -149,8 +154,9 @@ class LLMClient:
         )
         if tools:
             kwargs["tools"] = tools
-        if self.cfg.extra_body:
-            kwargs["extra_body"] = self.cfg.extra_body
+        merged = {**self.cfg.extra_body, **(extra_body or {})}
+        if merged:
+            kwargs["extra_body"] = merged
         timeouts = 0
         for attempt in range(self.cfg.max_retries + 1):
             try:

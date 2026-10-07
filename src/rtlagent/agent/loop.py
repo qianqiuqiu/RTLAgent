@@ -26,6 +26,7 @@ class AgentConfig:
     auto_submit_on_exhaust: bool = True   # 轮数耗尽时自动提交（评测口径需在报告里说明）
     prefer_verified_on_exhaust: bool = True  # 自动提交时，最新版本没通过自测就交最后一次通过的快照
     budget_warning_turns: int = 5         # 剩余这么多轮时提醒 agent 收尾（0 关闭）
+    spec_turn_thinking: bool = False      # M2b：只在第 1 轮（读规格、写 spec_trace.md）开思考，其余轮次沿用客户端配置
 
 
 @dataclass
@@ -95,7 +96,10 @@ class Agent:
             for turn in range(1, self.cfg.max_turns + 1):
                 res.turns = turn
                 view = self.context.prepare(messages)
-                resp = self.llm.chat(view, schemas)
+                if turn == 1 and self.cfg.spec_turn_thinking:
+                    resp = self.llm.chat(view, schemas, extra_body={"enable_thinking": True})
+                else:
+                    resp = self.llm.chat(view, schemas)
                 res.prompt_tokens += resp.prompt_tokens
                 res.completion_tokens += resp.completion_tokens
                 rec.log(

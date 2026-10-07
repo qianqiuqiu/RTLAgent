@@ -26,10 +26,12 @@ class ScriptedLLM:
         self.script = list(script)
         self.usage = UsageStats()
         self.seen: list[list[dict]] = []
+        self.extra_bodies: list[dict | None] = []
         self._ids = count()
 
-    def chat(self, messages, tools=None):
+    def chat(self, messages, tools=None, extra_body=None):
         self.seen.append(list(messages))  # 存快照，主循环会继续追加
+        self.extra_bodies.append(extra_body)
         step = self.script.pop(0) if self.script else "done"
         if isinstance(step, str):
             r = LLMResponse(step, [], "stop", 10, 5)
