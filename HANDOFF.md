@@ -112,7 +112,9 @@ single vs agent 结论”。AI4EDA 岗看前者，Agent 岗看后者的诊断和
 
 ### M2 二选一的改进实验，以 M1 的 agent 为配对基线 —— 付费，有闸门
 > M2a 闸门已跑（2026-10-06，devlog #23，运行 `m2a_single_mem`）：记忆 − 基线 = −1.1pp，CI [−16.7, +14.4]，闸门没过，D4 到此为止（不接 agent）。
-> 代码保留：`FileMemory`、`eval --memory`、`lessons/lessons_v1.json`。M2b（只在读规格那一轮开思考）尚未做。
+> 代码保留：`FileMemory`、`eval --memory`、`lessons/lessons_v1.json`。
+> M2b 闸门已跑（2026-10-07，devlog #24，运行 `m2b_agent_spec_think`，n=1）：93.3% vs 基线 85.0%，+8.3pp，CI [+1.7, +15.0]，p=0.062，过闸门；
+> 但只有 1 个样本、提升全在 5 道基线 0.5 的“抖动题”上，**不能写进简历**，需要扩到 n=2（约 2.7M token，待用户确认）。代码：`eval --spec-thinking`。
 - **M2a 错误经验库（D4）**，先做，便宜：
   - 学经验的题和评测的题严格分开：学习集用已有轨迹加 single_nothink 在非 M1 题上的失败样本；评测集就是 M1 的 30 题。
   - `FileMemory`：最多 10 条经验，全部注入，不做检索；`frozen=True` 时 `record` 不写。加测试保证评测时经验文件不变
