@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+data/verilog-eval
+runs
+memory_store/
+.env
+.DS_Store
+
+# 内部文档：只保留在本地，不进仓库
+HANDOFF.md
+docs/interview.md
